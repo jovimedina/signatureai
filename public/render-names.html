@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SignatureAI — Name & QR Renderer</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; background:#1a1a2e; color:#e0e0e0; min-height:100vh; }
+  .container { max-width:1000px; margin:0 auto; padding:30px 20px; }
+  h1 { font-size:24px; color:#fff; margin-bottom:5px; }
+  .subtitle { color:#888; font-size:13px; margin-bottom:30px; }
+  .card { background:#16213e; border-radius:10px; padding:24px; margin-bottom:20px; border:1px solid #1a365d; }
+  .card h2 { font-size:16px; color:#a0c4ff; margin-bottom:15px; }
+  .btn { display:inline-block; padding:10px 24px; border:none; border-radius:6px; font-size:14px; font-weight:600; cursor:pointer; transition:all .2s; }
+  .btn-primary { background:#3d6964; color:#fff; }
+  .btn-primary:hover { background:#4a7d77; }
+  .btn-primary:disabled { background:#2a4a47; color:#666; cursor:not-allowed; }
+  .btn-orange { background:#e56f08; color:#fff; }
+  .btn-orange:hover { background:#f07d1a; }
+  .btn-orange:disabled { background:#7a3d04; color:#666; cursor:not-allowed; }
+  .btn-sm { padding:6px 14px; font-size:12px; }
+  .search-box { width:100%; padding:10px 14px; border-radius:6px; border:1px solid #1a365d; background:#0f3460; color:#fff; font-size:14px; margin-bottom:15px; }
+  .search-box::placeholder { color:#556; }
+  .search-box:focus { outline:none; border-color:#3d6964; }
+  .user-list { max-height:400px; overflow-y:auto; }
+  .user-row { display:flex; align-items:center; padding:10px 12px; border-radius:6px; margin-bottom:4px; transition:background .15s; }
+  .user-row:hover { background:#0f3460; }
+  .user-row .name { flex:1; font-weight:500; }
+  .user-row .title-col { flex:1; color:#888; font-size:13px; }
+  .user-row .email { flex:1; color:#666; font-size:12px; }
+  .user-row .actions { flex:0 0 auto; }
+  .user-row .status-icon { width:20px; text-align:center; margin-right:8px; }
+  .progress-wrap { margin-top:20px; display:none; }
+  .progress-bar-outer { background:#0f3460; border-radius:8px; height:28px; overflow:hidden; }
+  .progress-bar-inner { background:linear-gradient(90deg, #3d6964, #4a9e96); height:100%; border-radius:8px; transition:width .3s; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; color:#fff; min-width:40px; }
+  .progress-text { margin-top:8px; font-size:13px; color:#888; }
+  .log { margin-top:15px; max-height:200px; overflow-y:auto; background:#0a0a1a; border-radius:6px; padding:12px; font-family:'Courier New',monospace; font-size:12px; line-height:1.6; display:none; }
+  .log .ok { color:#4ade80; } .log .err { color:#f87171; } .log .info { color:#60a5fa; }
+  .actions-bar { display:flex; gap:10px; margin-bottom:15px; align-items:center; flex-wrap:wrap; }
+  .count-badge { background:#0f3460; padding:4px 12px; border-radius:12px; font-size:12px; color:#a0c4ff; }
+  .props-table { width:100%; border-collapse:collapse; margin-bottom:15px; }
+  .props-table th { text-align:left; font-size:11px; color:#666; padding:4px 8px; font-weight:normal; border-bottom:1px solid #1a365d; }
+  .props-table td { padding:4px 8px; }
+  .props-table tr:hover { background:rgba(255,255,255,.03); }
+  .props-table .el-label { font-size:13px; font-weight:600; }
+  .props-table .el-label.first { color:#3d6964; }
+  .props-table .el-label.last { color:#19363b; }
+  .props-table .el-label.title { color:#e56f08; }
+  .num-input { width:60px; padding:4px 6px; border:1px solid #1a365d; border-radius:4px; background:#0f3460; color:#fff; font-size:13px; text-align:center; }
+  .num-input:focus { outline:none; border-color:#3d6964; }
+  .arrow-btns { display:inline-flex; flex-direction:column; gap:1px; margin-left:4px; vertical-align:middle; }
+  .arrow-btns button { width:18px; height:14px; border:none; background:#0f3460; color:#888; font-size:8px; cursor:pointer; border-radius:2px; line-height:1; padding:0; }
+  .arrow-btns button:hover { background:#3d6964; color:#fff; }
+  .preview-area { background:repeating-conic-gradient(#333 0% 25%, #222 0% 50%) 50%/16px 16px; border-radius:8px; padding:20px; text-align:center; min-height:100px; margin-top:15px; }
+  .preview-area img { max-width:100%; }
+  .btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+  /* Render type selector */
+  .render-type { display:flex; gap:4px; background:#0a0a1a; border-radius:6px; padding:3px; }
+  .render-type label { padding:6px 14px; border-radius:4px; font-size:12px; font-weight:600; cursor:pointer; transition:all .2s; color:#888; }
+  .render-type input { display:none; }
+  .render-type input:checked + label { background:#3d6964; color:#fff; }
+  /* QR preview */
+  .preview-row { display:flex; gap:20px; margin-top:15px; flex-wrap:wrap; }
+  .preview-col { flex:1; min-width:200px; }
+  .preview-col h3 { font-size:13px; color:#888; margin-bottom:8px; }
+  .qr-preview-area { background:repeating-conic-gradient(#333 0% 25%, #222 0% 50%) 50%/16px 16px; border-radius:8px; padding:20px; text-align:center; min-height:100px; }
+  .qr-preview-area img { max-width:200px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <a href="/" style="color:#a0c4ff;font-size:13px;text-decoration:none;margin-bottom:10px;display:inline-block;">← Back to Dashboard</a>
+  <h1>🎨 Name & QR Code Renderer</h1>
+  <p class="subtitle">Render name + title PNGs and vCard QR codes for CodeTwo signatures → DO Spaces</p>
+
+  <!-- Render Type Selector -->
+  <div class="card">
+    <h2>⚙️ What to Render</h2>
+    <div class="render-type">
+      <input type="radio" name="renderType" id="rtBoth" value="both" checked><label for="rtBoth">📦 Both (Name + QR)</label>
+      <input type="radio" name="renderType" id="rtName" value="name"><label for="rtName">🖌 Name Only</label>
+      <input type="radio" name="renderType" id="rtQR" value="qr"><label for="rtQR">📱 QR Only</label>
+    </div>
+  </div>
+
+  <div class="card" id="nameCard">
+    <h2>🎯 Name Layout Controls</h2>
+    <table class="props-table">
+      <thead><tr><th>Element</th><th>X (left)</th><th>Y (top)</th><th>Font Size</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="el-label first">First Name</span></td>
+          <td><input class="num-input" id="firstX" type="number" value="0" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('firstX',1)">▲</button><button onclick="nudge('firstX',-1)">▼</button></span></td>
+          <td><input class="num-input" id="firstY" type="number" value="0" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('firstY',-1)">▲</button><button onclick="nudge('firstY',1)">▼</button></span></td>
+          <td><input class="num-input" id="firstSize" type="number" value="40" min="10" max="80" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('firstSize',1)">▲</button><button onclick="nudge('firstSize',-1)">▼</button></span></td>
+        </tr>
+        <tr>
+          <td><span class="el-label last">Last Name</span></td>
+          <td><input class="num-input" id="lastX" type="number" value="20" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('lastX',1)">▲</button><button onclick="nudge('lastX',-1)">▼</button></span></td>
+          <td><input class="num-input" id="lastY" type="number" value="38" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('lastY',-1)">▲</button><button onclick="nudge('lastY',1)">▼</button></span></td>
+          <td><input class="num-input" id="lastSize" type="number" value="34" min="10" max="60" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('lastSize',1)">▲</button><button onclick="nudge('lastSize',-1)">▼</button></span></td>
+        </tr>
+        <tr>
+          <td><span class="el-label title">Title</span></td>
+          <td><input class="num-input" id="titleX" type="number" value="0" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('titleX',1)">▲</button><button onclick="nudge('titleX',-1)">▼</button></span></td>
+          <td><input class="num-input" id="titleY" type="number" value="72" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('titleY',-1)">▲</button><button onclick="nudge('titleY',1)">▼</button></span></td>
+          <td><input class="num-input" id="titleSize" type="number" value="11" min="6" max="30" onchange="liveUpdate()"><span class="arrow-btns"><button onclick="nudge('titleSize',1)">▲</button><button onclick="nudge('titleSize',-1)">▼</button></span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="btn-row">
+      <button class="btn btn-primary btn-sm" onclick="previewServer()">👁 Preview Name</button>
+      <button class="btn btn-sm" style="background:#0f3460;color:#a0c4ff;" onclick="autoCompact()">📐 Auto-compact</button>
+      <button class="btn btn-sm" style="background:#0f3460;color:#a0c4ff;" onclick="previewQR()">📱 Preview QR</button>
+    </div>
+    <div class="preview-row">
+      <div class="preview-col">
+        <h3>Name Preview</h3>
+        <div class="preview-area" id="previewArea"></div>
+      </div>
+      <div class="preview-col">
+        <h3>QR Code Preview</h3>
+        <div class="qr-preview-area" id="qrPreviewArea">
+          <span style="color:#555;">Click "Preview QR" to generate</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>👥 Users from Azure AD</h2>
+    <div class="actions-bar">
+      <button class="btn btn-primary" onclick="loadUsers()">🔄 Load Users</button>
+      <button class="btn btn-orange" id="renderAllBtn" onclick="renderAll()" disabled>🚀 Render All</button>
+      <span class="count-badge" id="countBadge">0 users</span>
+    </div>
+    <input type="text" class="search-box" id="searchBox" placeholder="Search by name or email..." oninput="filterUsers()" disabled>
+    <div class="user-list" id="userList">
+      <div style="text-align:center;color:#555;padding:40px;">Click "Load Users" to fetch from Azure AD</div>
+    </div>
+  </div>
+
+  <div class="card progress-wrap" id="progressWrap">
+    <h2>📊 Render Progress</h2>
+    <div class="progress-bar-outer"><div class="progress-bar-inner" id="progressBar" style="width:0%">0%</div></div>
+    <div class="progress-text" id="progressText">Starting...</div>
+    <div class="log" id="logBox"></div>
+  </div>
+</div>
+
+<script>
+const FIELDS = ["firstX","firstY","firstSize","lastX","lastY","lastSize","titleX","titleY","titleSize"];
+
+function v(id) { return parseInt(document.getElementById(id).value) || 0; }
+function nudge(id, delta) { document.getElementById(id).value = parseInt(document.getElementById(id).value||0) + delta; liveUpdate(); }
+function getRenderType() { return document.querySelector('input[name="renderType"]:checked').value; }
+
+function saveSettings() {
+  const data = {}; FIELDS.forEach(f => data[f] = v(f));
+  localStorage.setItem("renderNameSettings", JSON.stringify(data));
+}
+
+function loadSettings() {
+  const saved = localStorage.getItem("renderNameSettings");
+  if (!saved) return false;
+  try {
+    const data = JSON.parse(saved);
+    FIELDS.forEach(f => { if (data[f] !== undefined) document.getElementById(f).value = data[f]; });
+    return true;
+  } catch(e) { return false; }
+}
+
+function getSizes() {
+  return {
+    firstName: v("firstSize"), lastName: v("lastSize"), title: v("titleSize"),
+    positions: {
+      first: { x: v("firstX"), y: v("firstY") },
+      last: { x: v("lastX"), y: v("lastY") },
+      title: { x: v("titleX"), y: v("titleY") }
+    }
+  };
+}
+
+function autoCompact() {
+  const fs = v("firstSize"), ls = v("lastSize");
+  document.getElementById("firstX").value = 0;
+  document.getElementById("firstY").value = 0;
+  document.getElementById("lastX").value = Math.round(fs * 0.4);
+  document.getElementById("lastY").value = Math.round(fs * 0.85);
+  document.getElementById("titleX").value = 0;
+  document.getElementById("titleY").value = Math.round(fs * 0.85 + ls * 0.95);
+  saveSettings(); liveUpdate();
+}
+
+let _debounce;
+function liveUpdate() { saveSettings(); clearTimeout(_debounce); _debounce = setTimeout(previewServer, 400); }
+
+async function previewServer() {
+  const box = document.getElementById("previewArea");
+  box.style.display = "block";
+  box.innerHTML = '<span style="color:#888;">Rendering...</span>';
+  try {
+    const res = await fetch("/api/render-names/preview", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ firstName:"Jovi", lastName:"Medina", title:"Sr. IT Manager", sizes:getSizes() }),
+    });
+    if (!res.ok) throw new Error("Render failed");
+    const blob = await res.blob();
+    box.innerHTML = '<img src="'+URL.createObjectURL(blob)+'">';
+  } catch(err) { box.innerHTML = '<span style="color:#f87171;">'+err.message+'</span>'; }
+}
+
+async function previewQR() {
+  const box = document.getElementById("qrPreviewArea");
+  box.innerHTML = '<span style="color:#888;">Generating QR...</span>';
+  try {
+    const res = await fetch("/api/render-names/preview-qr", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ firstName:"Jovi", lastName:"Medina", title:"Sr. IT Manager", email:"jmedina@surterreproperties.com", company:"Surterre Properties" }),
+    });
+    if (!res.ok) throw new Error("QR render failed");
+    const blob = await res.blob();
+    box.innerHTML = '<img src="'+URL.createObjectURL(blob)+'">';
+  } catch(err) { box.innerHTML = '<span style="color:#f87171;">'+err.message+'</span>'; }
+}
+
+let allUsers = [];
+async function loadUsers() {
+  const list = document.getElementById("userList");
+  list.innerHTML = '<div style="text-align:center;padding:20px;color:#888;">Loading...</div>';
+  try {
+    const res = await fetch("/api/render-names");
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error);
+    allUsers = data.users.sort((a,b) => a.displayName.localeCompare(b.displayName));
+    document.getElementById("countBadge").textContent = allUsers.length + " users";
+    document.getElementById("renderAllBtn").disabled = false;
+    document.getElementById("searchBox").disabled = false;
+    renderUserList(allUsers);
+  } catch(err) { list.innerHTML = '<div style="color:#f87171;padding:20px;">'+err.message+'</div>'; }
+}
+
+function renderUserList(users) {
+  const list = document.getElementById("userList");
+  if (!users.length) { list.innerHTML = '<div style="text-align:center;color:#555;padding:20px;">No users found</div>'; return; }
+  list.innerHTML = users.map(u => {
+    const gb = u.group === "Staff" ? "<span style=\"background:#3d6964;color:#fff;padding:2px 8px;border-radius:10px;font-size:10px;margin-left:6px;\">Staff</span>" : "<span style=\"background:#e56f08;color:#fff;padding:2px 8px;border-radius:10px;font-size:10px;margin-left:6px;\">Agent</span>";
+    return '<div class="user-row" id="row-'+u.username+'"><span class="status-icon" id="status-'+u.username+'">\u2b55</span><span class="name">'+u.displayName+gb+'</span><span class="title-col">'+(u.title||"\u2014")+"</span><span class=\"email\">"+u.email+"</span><span class=\"actions\"><button class=\"btn btn-primary btn-sm\" onclick=\"renderOne('"+u.email+"')\">Render</button></span></div>";
+  }).join("");
+}
+
+function filterUsers() {
+  const q = document.getElementById("searchBox").value.toLowerCase();
+  renderUserList(allUsers.filter(u => u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
+}
+
+async function doRender(body) {
+  const log = document.getElementById("logBox"); log.style.display = "block";
+  const response = await fetch("/api/render-names/render", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) });
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const {done,value} = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value,{stream:true});
+    const lines = buf.split("\n"); buf = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      const ev = JSON.parse(line.slice(6));
+      if (ev.done) { log.innerHTML += '<div class="info">🎉 Complete!</div>'; document.getElementById("progressText").textContent="Complete!"; document.getElementById("renderAllBtn").disabled=false; return; }
+      const st = document.getElementById("status-"+(ev.email||"").split("@")[0]);
+      const parts = [];
+      if (ev.nameUrl) parts.push("name.png ✅");
+      if (ev.qrUrl) parts.push("qrcode.png ✅");
+      if (ev.vcardUrl) parts.push("contact.vcf ✅");
+      const detail = parts.length ? " → " + parts.join(", ") : "";
+      if (ev.status==="ok") { log.innerHTML += '<div class="ok">✅ '+ev.email+detail+'</div>'; if(st) st.textContent="✅"; }
+      else { log.innerHTML += '<div class="err">❌ '+ev.email+': '+ev.error+'</div>'; if(st) st.textContent="❌"; }
+      updateProgress(ev.progress, ev.total);
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+}
+
+async function renderOne(email) {
+  const u = allUsers.find(x => x.email === email); if (!u) return;
+  const st = document.getElementById("status-"+u.username); if(st) st.textContent="⏳";
+  showProgress(1);
+  const rt = getRenderType();
+  document.getElementById("logBox").innerHTML = '<div class="info">Rendering '+u.displayName+' ('+rt+')...</div>';
+  await doRender({ email, sizes: getSizes(), renderType: rt });
+}
+
+async function renderAll() {
+  const rt = getRenderType();
+  const label = rt === "both" ? "name + QR" : rt === "name" ? "name only" : "QR only";
+  if (!confirm("Render "+label+" for all "+allUsers.length+" users?")) return;
+  document.getElementById("renderAllBtn").disabled = true;
+  showProgress(allUsers.length);
+  document.getElementById("logBox").innerHTML = '<div class="info">Starting '+allUsers.length+' users ('+label+')...</div>';
+  await doRender({ all:true, sizes:getSizes(), renderType: rt });
+}
+
+function showProgress(t) { document.getElementById("progressWrap").style.display="block"; updateProgress(0,t); }
+function updateProgress(c,t) { const p=t?Math.round(c/t*100):0; document.getElementById("progressBar").style.width=p+"%"; document.getElementById("progressBar").textContent=p+"%"; document.getElementById("progressText").textContent=c+"/"+t+" rendered"; }
+
+// Init: load saved settings or auto-compact
+if (!loadSettings()) { autoCompact(); } else { previewServer(); }
+</script>
+</body>
+</html>

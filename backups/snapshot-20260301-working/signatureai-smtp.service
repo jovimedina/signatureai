@@ -1,0 +1,25 @@
+[Unit]
+Description=SignatureAI SMTP Filter (UAT)
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=signatureai
+Group=signatureai
+WorkingDirectory=/opt/signatureai
+ExecStart=/usr/bin/node /opt/signatureai/src/smtp-filter.js
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/signatureai/.env
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

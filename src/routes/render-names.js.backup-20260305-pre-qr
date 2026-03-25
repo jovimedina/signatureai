@@ -1,0 +1,152 @@
+const express = require("express");
+const router = express.Router();
+const puppeteer = require("puppeteer");
+const path = require("path");
+const fs = require("fs");
+const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
+
+const FONTS_DIR = "/opt/signatureai/fonts";
+const s3 = new S3Client({
+  endpoint: "https://sfo3.digitaloceanspaces.com", region: "sfo3",
+  credentials: { accessKeyId: process.env.DO_SPACES_KEY || "DO801NPBN97QQB9EHNG7", secretAccessKey: process.env.DO_SPACES_SECRET || "PMXYdyEBonVYuws75EGs5fBq5KteHq/iyyk9pu35LLw" },
+  forcePathStyle: false,
+});
+const BUCKET = "aidin-helpdesk-attachments";
+const CDN_BASE = "https://aidin-helpdesk-attachments.sfo3.digitaloceanspaces.com";
+
+function getFontBase64(fileName) {
+  const filePath = path.join(FONTS_DIR, fileName);
+  if (!fs.existsSync(filePath)) return null;
+  return fs.readFileSync(filePath).toString("base64");
+}
+
+let fontCache = null;
+function getFonts() {
+  if (fontCache) return fontCache;
+  fontCache = { lovely: getFontBase64("LovelyStories.otf"), ravensara: getFontBase64("Ravensara_regular.otf"), ravSans: getFontBase64("Ravensara_sans_regular.otf") };
+  return fontCache;
+}
+
+async function renderNamePng(firstName, lastName, title, sizes) {
+  const fonts = getFonts();
+  const fs1 = (sizes && sizes.firstName) || 40;
+  const ls1 = (sizes && sizes.lastName) || 34;
+  const ts1 = (sizes && sizes.title) || 11;
+  const pos = (sizes && sizes.positions) || { first:{x:10,y:10}, last:{x:30,y:55}, title:{x:10,y:95} };
+
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+    @font-face { font-family:"Lovely Stories"; src:url("data:font/opentype;base64,${fonts.lovely}") format("opentype"); font-display:block; }
+    @font-face { font-family:"Ravensara"; src:url("data:font/opentype;base64,${fonts.ravensara}") format("opentype"); font-display:block; }
+    @font-face { font-family:"RavSans"; src:url("data:font/opentype;base64,${fonts.ravSans}") format("opentype"); font-display:block; }
+    *{margin:0;padding:0;box-sizing:border-box;}
+    body{background:transparent;-webkit-font-smoothing:antialiased;}
+    .canvas{position:relative;width:500px;height:300px;}
+    .el{position:absolute;white-space:nowrap;}
+  </style></head><body>
+    <div class="canvas">
+      <div class="el" style="left:${pos.first.x}px;top:${pos.first.y}px;font-family:'Lovely Stories',cursive;font-size:${fs1}px;color:#3d6964;line-height:1.1;">${firstName}</div>
+      <div class="el" style="left:${pos.last.x}px;top:${pos.last.y}px;font-family:'Ravensara',serif;font-size:${ls1}px;color:#19363b;line-height:1.1;">${lastName}</div>
+      ${title ? `<div class="el" style="left:${pos.title.x}px;top:${pos.title.y}px;font-family:'RavSans',Arial,sans-serif;font-size:${ts1}px;color:#e56f08;line-height:1.1;">${title}</div>` : ''}
+    </div>
+  </body></html>`;
+
+  const browser = await puppeteer.launch({ headless:"new", args:["--no-sandbox","--disable-setuid-sandbox","--disable-dev-shm-usage"] });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width:500, height:300, deviceScaleFactor:2 });
+    await page.setContent(html, { waitUntil:"networkidle0" });
+    await page.evaluate(async()=>{const l=[];document.fonts.forEach(f=>l.push(f.load()));await Promise.all(l);await document.fonts.ready;});
+    
+    // Find bounding box of all elements combined
+    const bounds = await page.evaluate(() => {
+      const els = document.querySelectorAll('.el');
+      let minX=Infinity, minY=Infinity, maxX=0, maxY=0;
+      els.forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0) return;
+        minX = Math.min(minX, r.left);
+        minY = Math.min(minY, r.top);
+        maxX = Math.max(maxX, r.right);
+        maxY = Math.max(maxY, r.bottom);
+      });
+      return { x:minX, y:minY, width:maxX-minX, height:maxY-minY };
+    });
+    
+    const padX = 8, padTop = 8, padBot = 2;
+    const buffer = await page.screenshot({
+      type:"png", omitBackground:true,
+      clip:{ x:Math.max(0,bounds.x-padX), y:Math.max(0,bounds.y-padTop), width:bounds.width+padX*2, height:bounds.height+padTop+padBot },
+    });
+    return buffer;
+  } finally { await browser.close(); }
+}
+
+async function uploadToSpaces(buffer, key) {
+  await s3.send(new PutObjectCommand({ Bucket:BUCKET, Key:key, Body:buffer, ContentType:"image/png", ACL:"public-read" }));
+  return `${CDN_BASE}/${key}`;
+}
+
+async function fetchAADUsers() {
+  const params = new URLSearchParams({ grant_type:"client_credentials", client_id:process.env.AZURE_CLIENT_ID, client_secret:process.env.AZURE_CLIENT_SECRET, scope:"https://graph.microsoft.com/.default" });
+  const tokenRes = await fetch(`https://login.microsoftonline.com/${process.env.AZURE_TENANT_ID}/oauth2/v2.0/token`, { method:"POST", body:params });
+  const tokenData = await tokenRes.json();
+  if (!tokenData.access_token) throw new Error("Failed to get AAD token");
+  let users = [];
+  let url = "https://graph.microsoft.com/v1.0/users?$select=displayName,mail,jobTitle,userPrincipalName&$filter=accountEnabled eq true&$top=999";
+  while (url) {
+    const res = await fetch(url, { headers:{ Authorization:`Bearer ${tokenData.access_token}` } });
+    const data = await res.json();
+    if (data.value) users = users.concat(data.value);
+    url = data["@odata.nextLink"] || null;
+  }
+  return users.filter(u => u.mail).map(u => ({
+    email:u.mail, displayName:u.displayName||"",
+    firstName:u.displayName?u.displayName.split(" ")[0]:"",
+    lastName:u.displayName?u.displayName.split(" ").slice(1).join(" "):"",
+    title:u.jobTitle||"", username:u.mail.split("@")[0],
+  }));
+}
+
+router.get("/", async (req, res) => {
+  try { const users = await fetchAADUsers(); res.json({ success:true, users, count:users.length }); }
+  catch (err) { res.status(500).json({ success:false, error:err.message }); }
+});
+
+router.post("/render", async (req, res) => {
+  try {
+    const { email, all, sizes } = req.body;
+    let users = await fetchAADUsers();
+    if (!all && email) {
+      users = users.filter(u => u.email.toLowerCase() === email.toLowerCase());
+      if (!users.length) return res.status(404).json({ success:false, error:"User not found" });
+    }
+    res.writeHead(200, { "Content-Type":"text/event-stream", "Cache-Control":"no-cache", Connection:"keep-alive" });
+    for (let i = 0; i < users.length; i++) {
+      const u = users[i];
+      try {
+        const buffer = await renderNamePng(u.firstName, u.lastName, u.title, sizes);
+        const key = `signatures/${u.username}/name.png`;
+        const url = await uploadToSpaces(buffer, key);
+        res.write(`data: ${JSON.stringify({ progress:i+1, total:users.length, email:u.email, status:"ok", url })}\n\n`);
+      } catch (err) {
+        res.write(`data: ${JSON.stringify({ progress:i+1, total:users.length, email:u.email, status:"error", error:err.message })}\n\n`);
+      }
+    }
+    res.write(`data: ${JSON.stringify({ done:true })}\n\n`);
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ success:false, error:err.message });
+    else { res.write(`data: ${JSON.stringify({ done:true, error:err.message })}\n\n`); res.end(); }
+  }
+});
+
+router.post("/preview", async (req, res) => {
+  try {
+    const { firstName, lastName, title, sizes } = req.body;
+    const buffer = await renderNamePng(firstName||"Jovi", lastName||"Medina", title||"Sr. IT Manager", sizes||{});
+    res.set("Content-Type","image/png");
+    res.send(buffer);
+  } catch (err) { res.status(500).json({ success:false, error:err.message }); }
+});
+
+module.exports = router;

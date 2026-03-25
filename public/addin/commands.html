@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>SignatureAI</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1.1/hosted/office.js"></script>
+  <script>
+    var API_BASE = "https://signatureai.surterreproperties.com";
+    var MARKER = "<!-- SignatureAI-Applied -->";
+
+    Office.onReady(function (info) {
+      // Ready
+    });
+
+    /**
+     * Called when user clicks the "Insert Signature" button on the ribbon.
+     * Fetches the signature from the server and inserts it into the email body.
+     */
+    function insertSignature(event) {
+      try {
+        var item = Office.context.mailbox.item;
+        var senderEmail = Office.context.mailbox.userProfile.emailAddress;
+
+        if (!senderEmail) {
+          showNotification("Could not determine your email address.", event);
+          return;
+        }
+
+        // Check if signature already exists
+        item.body.getAsync(Office.CoercionType.Html, function (bodyResult) {
+          if (bodyResult.status !== Office.AsyncResultStatus.Succeeded) {
+            showNotification("Could not read email body.", event);
+            return;
+          }
+
+          var currentBody = bodyResult.value || "";
+
+          if (currentBody.indexOf(MARKER) !== -1) {
+            showNotification("Signature already inserted.", event);
+            return;
+          }
+
+          // Fetch signature from server
+          var xhr = new XMLHttpRequest();
+          xhr.open("GET", API_BASE + "/api/addin/signature/" + encodeURIComponent(senderEmail), true);
+          xhr.timeout = 15000;
+
+          xhr.onload = function () {
+            if (xhr.status !== 200) {
+              showNotification("Could not fetch signature (server error).", event);
+              return;
+            }
+
+            var data;
+            try {
+              data = JSON.parse(xhr.responseText);
+            } catch (e) {
+              showNotification("Invalid response from server.", event);
+              return;
+            }
+
+            if (!data.success || !data.signatureHtml) {
+              showNotification(data.error || "No signature available.", event);
+              return;
+            }
+
+            // Insert signature using setSignatureAsync if available, fallback to body.setAsync
+            if (item.body.setSignatureAsync) {
+              item.body.setSignatureAsync(
+                data.signatureHtml,
+                { coercionType: Office.CoercionType.Html },
+                function (result) {
+                  if (result.status !== Office.AsyncResultStatus.Succeeded) {
+                    // Fallback to body insert
+                    appendSignatureToBody(item, data.signatureHtml, currentBody, event);
+                  } else {
+                    showNotification("Signature inserted!", event);
+                  }
+                }
+              );
+            } else {
+              appendSignatureToBody(item, data.signatureHtml, currentBody, event);
+            }
+          };
+
+          xhr.onerror = function () {
+            showNotification("Network error. Please try again.", event);
+          };
+
+          xhr.ontimeout = function () {
+            showNotification("Request timed out. Please try again.", event);
+          };
+
+          xhr.send();
+        });
+      } catch (e) {
+        showNotification("Unexpected error: " + e.message, event);
+      }
+    }
+
+    function appendSignatureToBody(item, signatureHtml, currentBody, event) {
+      var newBody;
+      var bodyCloseIdx = currentBody.toLowerCase().lastIndexOf("</body>");
+      if (bodyCloseIdx !== -1) {
+        newBody = currentBody.substring(0, bodyCloseIdx) +
+                  "<br/>" + signatureHtml +
+                  currentBody.substring(bodyCloseIdx);
+      } else {
+        newBody = currentBody + "<br/>" + signatureHtml;
+      }
+
+      item.body.setAsync(
+        newBody,
+        { coercionType: Office.CoercionType.Html },
+        function (result) {
+          if (result.status === Office.AsyncResultStatus.Succeeded) {
+            showNotification("Signature inserted!", event);
+          } else {
+            showNotification("Failed to insert signature.", event);
+          }
+        }
+      );
+    }
+
+    function showNotification(message, event) {
+      if (Office.context.mailbox.item.notificationMessages) {
+        Office.context.mailbox.item.notificationMessages.replaceAsync("sig-status", {
+          type: Office.MailboxEnums.ItemNotificationMessageType.InformationalMessage,
+          message: message,
+          icon: "icon16",
+          persistent: false
+        }, function () {
+          event.completed();
+        });
+      } else {
+        event.completed();
+      }
+    }
+
+    // Register the function for the ribbon button
+    Office.actions.associate("insertSignature", insertSignature);
+  </script>
+</head>
+<body>
+</body>
+</html>

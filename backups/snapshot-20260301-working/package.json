@@ -1,0 +1,32 @@
+{
+  "name": "signatureai",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@azure/identity": "^4.13.0",
+    "@azure/msal-node": "^5.0.3",
+    "@microsoft/microsoft-graph-client": "^3.0.7",
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.4",
+    "connect-redis": "^9.0.0",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "handlebars": "^4.7.8",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "mailparser": "^3.9.3",
+    "morgan": "^1.10.1",
+    "nodemailer": "^8.0.0",
+    "pg": "^8.18.0",
+    "redis": "^5.10.0",
+    "smtp-server": "^3.18.1",
+    "uuid": "^13.0.0"
+  }
+}

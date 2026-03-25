@@ -1,0 +1,34 @@
+# SignatureAI UAT Mail Relay Configuration
+smtpd_banner = $myhostname ESMTP SignatureAI-UAT
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+compatibility_level = 3.6
+
+myhostname = signatureai-uat.surterreproperties.com
+mydomain = surterreproperties.com
+myorigin = $mydomain
+mydestination =
+relayhost = [smtp.office365.com]:587
+
+# Accept from localhost + Exchange Online
+mynetworks = 127.0.0.0/8 [::1]/128 13.107.0.0/16 23.103.160.0/20 40.92.0.0/15 40.96.0.0/13 40.104.0.0/15 40.107.0.0/16 52.96.0.0/12 52.238.78.88/32 104.47.0.0/17 131.253.33.215/32 132.245.0.0/16 150.171.32.0/22 204.79.197.215/32
+inet_interfaces = all
+inet_protocols = ipv4
+relay_domains = surterreproperties.com
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+
+# SignatureAI content filter
+content_filter = signatureai:127.0.0.1:10025
+
+# Limits
+message_size_limit = 52428800
+mailbox_size_limit = 0
+
+# TLS for outbound only (inbound opportunistic/default)
+smtp_use_tls = yes
+smtp_tls_security_level = encrypt
+smtp_tls_loglevel = 1
+
+# Keep header mappings disabled
+receive_override_options = no_address_mappings

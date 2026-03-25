@@ -1,0 +1,186 @@
+const express = require("express");
+const router = express.Router();
+const { exec } = require("child_process");
+const fs = require("fs");
+const util = require("util");
+const execAsync = util.promisify(exec);
+
+// Get system settings and status
+router.get("/", async (req, res) => {
+  try {
+    // Check services status
+    const services = {};
+    const serviceList = ["signatureai-web", "signatureai-smtp", "postfix", "nginx", "postgresql"];
+
+    for (const svc of serviceList) {
+      try {
+        const { stdout } = await execAsync(`systemctl is-active ${svc}`);
+        services[svc] = stdout.trim() === "active";
+      } catch {
+        services[svc] = false;
+      }
+    }
+
+    // Check SSL certificate expiry (Let's Encrypt)
+    let sslCertExpiry = null;
+    try {
+      const { stdout } = await execAsync("openssl x509 -enddate -noout -in /etc/letsencrypt/live/signatures.surterreproperties.com/fullchain.pem");
+      const match = stdout.match(/notAfter=(.+)/);
+      if (match) sslCertExpiry = new Date(match[1]).toISOString();
+    } catch {}
+
+    // Check OAuth2 certificate expiry - use azure-app.pem
+    let oauth2CertExpiry = null;
+    let oauth2CertThumbprint = null;
+    const certPath = "/opt/signatureai/certs/graph-api.pem";
+    try {
+      const { stdout: expiry } = await execAsync(`openssl x509 -enddate -noout -in ${certPath}`);
+      const match = expiry.match(/notAfter=(.+)/);
+      if (match) oauth2CertExpiry = new Date(match[1]).toISOString();
+
+      const { stdout: fp } = await execAsync(`openssl x509 -fingerprint -sha1 -noout -in ${certPath}`);
+      const fpMatch = fp.match(/Fingerprint=(.+)/);
+      if (fpMatch) oauth2CertThumbprint = fpMatch[1].replace(/:/g, "");
+    } catch {}
+
+    // Check mail queue
+    let mailQueue = 0;
+    try {
+      const { stdout } = await execAsync("postqueue -p | tail -1");
+      const match = stdout.match(/(\d+) Requests/);
+      if (match) mailQueue = parseInt(match[1]);
+      else if (stdout.includes("empty")) mailQueue = 0;
+    } catch {}
+
+    // Check Graph API status - look for recent successful sends or errors
+    let graphApiStatus = "enabled";
+    try {
+      const { stdout } = await execAsync("journalctl -u signatureai-smtp -n 100 --no-pager 2>/dev/null | grep -i graph | tail -10");
+      if (stdout.includes("Email sent via Graph API")) {
+        graphApiStatus = "enabled";
+      } else if (stdout.includes("falling back to SMTP")) {
+        graphApiStatus = "fallback";
+      }
+    } catch {}
+
+    // Get SMTP filter version
+    let smtpFilterVersion = "2.5.0";
+    try {
+      const { stdout } = await execAsync("head -5 /opt/signatureai/src/smtp-filter.js | grep -oP 'v[0-9]+\\.[0-9]+\\.[0-9]+'");
+      smtpFilterVersion = stdout.trim() || "2.5.0";
+    } catch {}
+
+    // Exchange connection info
+    const exchangeConfig = {
+      outboundConnector: "SignatureAI Mail Relay",
+      inboundConnector: "SignatureAI Inbound",
+      serverIP: "20.14.72.99",
+      transportRule: "Route to SignatureAI",
+      configured: true
+    };
+
+    // OAuth2 / Graph API configuration
+    const oauth2Config = {
+      method: "Certificate Authentication",
+      tenantId: "a4000698-9e71-4f9a-8f4e-b64d8f8cbca7",
+      clientId: "554573fe-1c4a-461d-bb89-00309779eb39",
+      certPath: certPath,
+      certExpiry: oauth2CertExpiry,
+      certThumbprint: oauth2CertThumbprint,
+      graphApiStatus: graphApiStatus,
+      configured: fs.existsSync(certPath)
+    };
+
+    // Failover status
+    let failoverEnabled = true; // We have automatic SMTP fallback
+
+    res.json({
+      version: smtpFilterVersion,
+      services,
+      sslCertificate: {
+        domain: "signatures.surterreproperties.com",
+        expiry: sslCertExpiry,
+        autoRenewal: true
+      },
+      oauth2: oauth2Config,
+      mailQueue,
+      exchange: exchangeConfig,
+      smtp: {
+        inboundPort: 25,
+        filterPort: 10025,
+        reinjectionPort: 10026,
+        relayHost: "localhost (Postfix)",
+        relayMethod: "Postfix MTA -> Exchange Online"
+      },
+      features: {
+        antiStacking: true,
+        smartPlacement: true,
+        graphApi: graphApiStatus === "enabled",
+        failover: failoverEnabled
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Restart a service
+router.post("/service/:name/restart", async (req, res) => {
+  const allowedServices = ["signatureai-web", "signatureai-smtp", "postfix", "nginx"];
+  const { name } = req.params;
+
+  if (!allowedServices.includes(name)) {
+    return res.status(400).json({ error: "Service not allowed" });
+  }
+
+  try {
+    await execAsync(`sudo systemctl restart ${name}`);
+    res.json({ success: true, message: `${name} restarted` });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Flush mail queue
+router.post("/mail/flush", async (req, res) => {
+  try {
+    await execAsync("sudo postqueue -f");
+    res.json({ success: true, message: "Mail queue flushed" });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Test email
+router.post("/test-email", async (req, res) => {
+  const { to, subject = "SignatureAI Test Email" } = req.body;
+
+  if (!to) {
+    return res.status(400).json({ error: "Recipient email required" });
+  }
+
+  try {
+    const body = "This is a test email from SignatureAI to verify the mail relay is working correctly.";
+    await execAsync(`echo "${body}" | mail -s "${subject}" ${to}`);
+    res.json({ success: true, message: `Test email sent to ${to}` });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get recent processing stats
+router.get("/stats/recent", async (req, res) => {
+  try {
+    const { stdout } = await execAsync(`sudo -u postgres psql -d signatureai -t -c "SELECT action, COUNT(*) FROM processing_logs WHERE timestamp > NOW() - INTERVAL '24 hours' GROUP BY action;"`);
+    const stats = {};
+    stdout.trim().split('\n').forEach(line => {
+      const [action, count] = line.split('|').map(s => s.trim());
+      if (action) stats[action] = parseInt(count);
+    });
+    res.json(stats);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+module.exports = router;

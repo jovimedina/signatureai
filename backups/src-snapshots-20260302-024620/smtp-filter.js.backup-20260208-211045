@@ -1,0 +1,790 @@
+/**
+ * SignatureAI SMTP Content Filter v2.5.0
+ * OAuth2 with Certificate Authentication via Microsoft Graph API
+ */
+
+const { SMTPServer } = require("smtp-server");
+const { simpleParser } = require("mailparser");
+const nodemailer = require("nodemailer");
+const { Pool } = require("pg");
+const { ClientCertificateCredential } = require("@azure/identity");
+const { Client } = require("@microsoft/microsoft-graph-client");
+const { TokenCredentialAuthenticationProvider } = require("@microsoft/microsoft-graph-client/authProviders/azureTokenCredentials");
+const fs = require("fs");
+
+const CONFIG = {
+  port: parseInt(process.env.SMTP_PORT) || 10025,
+  host: process.env.SMTP_HOST || "127.0.0.1",
+  maxEmailSize: 50 * 1024 * 1024,
+  messageCacheTTL: 60000,
+  connectionTimeout: 60000,
+  reinjectionPort: parseInt(process.env.REINJECTION_PORT) || 10026,
+  // Azure OAuth2 config
+  tenantId: process.env.AZURE_TENANT_ID || "a4000698-9e71-4f9a-8f4e-b64d8f8cbca7",
+  clientId: process.env.AZURE_CLIENT_ID || "554573fe-1c4a-461d-bb89-00309779eb39",
+  certPath: process.env.AZURE_CERT_PATH || "/opt/signatureai/certs/graph-api.pem",
+  useGraphAPI: process.env.USE_GRAPH_API !== "false", // Default to true
+};
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL || "postgresql://signatureai:sigai2024@localhost:5432/signatureai",
+  max: 20,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 10000,
+});
+
+pool.on("error", (err) => console.error("Database pool error:", err.message));
+
+const processedMessages = new Map();
+const cleanupInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [key, timestamp] of processedMessages) {
+    if (now - timestamp > CONFIG.messageCacheTTL) processedMessages.delete(key);
+  }
+}, 30000);
+
+// Fallback SMTP transporter (used if Graph API fails)
+const smtpTransporter = nodemailer.createTransport({
+  host: "127.0.0.1",
+  port: CONFIG.reinjectionPort,
+  secure: false,
+  tls: { rejectUnauthorized: false },
+  connectionTimeout: CONFIG.connectionTimeout,
+  greetingTimeout: 30000,
+  socketTimeout: CONFIG.connectionTimeout,
+});
+
+// Microsoft Graph client with certificate auth
+let graphClient = null;
+
+function initGraphClient() {
+  try {
+    if (!fs.existsSync(CONFIG.certPath)) {
+      log("warn", "Certificate files not found, Graph API disabled", { certPath: CONFIG.certPath });
+      return null;
+    }
+
+    const credential = new ClientCertificateCredential(
+      CONFIG.tenantId,
+      CONFIG.clientId,
+      CONFIG.certPath
+    );
+
+    const authProvider = new TokenCredentialAuthenticationProvider(credential, {
+      scopes: ["https://graph.microsoft.com/.default"],
+    });
+
+    const client = Client.initWithMiddleware({ authProvider });
+    log("info", "Microsoft Graph client initialized with certificate auth");
+    return client;
+  } catch (error) {
+    log("error", "Failed to initialize Graph client", { error: error.message });
+    return null;
+  }
+}
+
+graphClient = initGraphClient();
+
+function log(level, message, meta = {}) {
+  console.log(JSON.stringify({ timestamp: new Date().toISOString(), level, message, ...meta }));
+}
+
+async function logProcessing(senderEmail, recipientEmail, subject, action, templateUsed, status, message) {
+  try {
+    await pool.query(
+      "INSERT INTO processing_logs (sender_email, recipient_email, subject, action, template_used, status, message) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [senderEmail, recipientEmail, (subject || "(no subject)").substring(0, 255), action, templateUsed, status, message]
+    );
+  } catch (err) {
+    log("error", "Failed to log processing", { error: err.message });
+  }
+}
+
+function sanitizeForLog(str) {
+  return str ? str.replace(/[\r\n]/g, " ").substring(0, 254) : "";
+}
+
+function htmlToPlainText(html) {
+  if (!html) return "";
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n\n")
+    .replace(/<\/div>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Find where the quoted/reply content starts
+function findReplyInsertionPoint(html) {
+  if (!html) return -1;
+
+  const replyPatterns = [
+    // Outlook Mobile reference message container (MUST BE FIRST - most reliable)
+    { pattern: /<div[^>]*id="mail-editor-reference-message-container"[^>]*>/i, name: "outlook_mobile_container" },
+    { pattern: /<div[^>]*class="[^"]*ms-outlook-mobile-reference-message[^"]*"[^>]*>/i, name: "outlook_mobile_ref" },
+
+    // iOS Mail / Apple Mail "Reply from" format
+    { pattern: />Reply from [^<]+\/ To [^<]+</i, name: "ios_reply_from" },
+    { pattern: /<div[^>]*>Reply from\s+/i, name: "reply_from_div" },
+
+    // Gmail quote container
+    { pattern: /<div[^>]*class="[^"]*gmail_quote[^"]*"[^>]*>/i, name: "gmail_quote" },
+
+    // Outlook Desktop reply markers
+    { pattern: /<div[^>]*id="divRplyFwdMsg"[^>]*>/i, name: "outlook_reply" },
+    { pattern: /<div[^>]*id="appendonsend"[^>]*>/i, name: "outlook_append" },
+    { pattern: /<div[^>]*id="x_divRplyFwdMsg"[^>]*>/i, name: "outlook_x_reply" },
+
+    // Yahoo
+    { pattern: /<div[^>]*class="[^"]*yahoo_quoted[^"]*"[^>]*>/i, name: "yahoo_quote" },
+
+    // Original Message / Forwarded markers (text-based)
+    { pattern: /-----\s*Original\s+Message\s*-----/i, name: "original_msg" },
+    { pattern: /-{3,}\s*Forwarded\s+message\s*-{3,}/i, name: "forwarded" },
+
+    // "From:" header in various HTML formats
+    { pattern: /<div[^>]*>\s*<b>From:<\/b>/i, name: "from_bold_div" },
+    { pattern: /<div[^>]*>From:\s*[^<]{3,60}&lt;[^&]+@[^&]+&gt;/i, name: "from_div_email" },
+    { pattern: /<div[^>]*>From:\s*<a[^>]+>/i, name: "from_div_link" },
+    { pattern: />\s*From:\s*[^<]{3,60}&lt;[^&]+@[^&]+&gt;/i, name: "from_gt_email" },
+    { pattern: /<span[^>]*>From:<\/span>/i, name: "from_span" },
+
+    // "On ... wrote:" pattern
+    { pattern: /<div[^>]*>On\s+.{10,80}\s+wrote:<\/div>/i, name: "on_wrote_div" },
+    { pattern: /On\s+\w{3},\s+\w{3}\s+\d{1,2},\s+\d{4}[^<]*wrote:/i, name: "on_wrote" },
+    { pattern: /On\s+\d{1,2}\/\d{1,2}\/\d{2,4}[^<]*wrote:/i, name: "on_wrote_date" },
+
+    // Blockquotes (lower priority)
+    { pattern: /<blockquote[^>]*type="cite"[^>]*>/i, name: "blockquote_cite" },
+    { pattern: /<blockquote[^>]*class="[^"]*quote[^"]*"[^>]*>/i, name: "blockquote_quote" },
+
+    // Date line followed by From
+    { pattern: /<div[^>]*>Date:\s*[^<]+<\/div>\s*<div[^>]*>From:/i, name: "date_from" },
+  ];
+
+  let earliestIndex = -1;
+  let matchedPattern = null;
+  let allMatches = [];
+
+  for (const { pattern, name } of replyPatterns) {
+    const match = html.match(pattern);
+    if (match) {
+      allMatches.push({ name, index: match.index });
+      if (earliestIndex === -1 || match.index < earliestIndex) {
+        earliestIndex = match.index;
+        matchedPattern = name;
+      }
+    }
+  }
+
+  if (allMatches.length > 0) {
+    log("debug", "Reply markers found", {
+      matches: allMatches.map(m => `${m.name}@${m.index}`).join(", "),
+      using: matchedPattern,
+      index: earliestIndex
+    });
+  }
+
+  return earliestIndex;
+}
+
+function hasExistingSignature(html, text) {
+  const insertPoint = findReplyInsertionPoint(html);
+  let newHtml = html || "";
+  if (insertPoint > -1) newHtml = newHtml.substring(0, insertPoint);
+
+  if (newHtml.includes("<!-- SignatureAI -->")) return true;
+  if (newHtml.includes("DRE#01778230") && newHtml.includes("SURTERRE PROPERTIES")) return true;
+  return false;
+}
+
+function escapeHtml(text) {
+  if (!text) return "";
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Manual Graph API token (bypasses SDK network issues)
+let cachedGroupToken = null;
+let groupTokenExpiry = 0;
+
+async function getGroupCheckToken() {
+  if (cachedGroupToken && Date.now() < groupTokenExpiry - 300000) return cachedGroupToken;
+
+  const certPem = fs.readFileSync("/opt/signatureai/certs/azure-app.pem", "utf8");
+  const keyMatch = certPem.match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/);
+  const certMatch = certPem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/);
+  if (!keyMatch || !certMatch) throw new Error("Invalid certificate");
+
+  const crypto = require("crypto");
+  const certDer = Buffer.from(certMatch[0].replace(/-----[^-]+-----|\s/g, ""), "base64");
+  const thumbprint = crypto.createHash("sha1").update(certDer).digest("base64url");
+
+  const header = { alg: "RS256", typ: "JWT", x5t: thumbprint };
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    aud: `https://login.microsoftonline.com/${CONFIG.tenantId}/oauth2/v2.0/token`,
+    iss: CONFIG.clientId, sub: CONFIG.clientId,
+    jti: crypto.randomUUID(), nbf: now, exp: now + 600
+  };
+
+  const toSign = Buffer.from(JSON.stringify(header)).toString("base64url") + "." + Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sign = crypto.createSign("RSA-SHA256");
+  sign.update(toSign);
+  const signature = sign.sign(keyMatch[0], "base64url");
+
+  const res = await fetch(`https://login.microsoftonline.com/${CONFIG.tenantId}/oauth2/v2.0/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: CONFIG.clientId,
+      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      client_assertion: toSign + "." + signature,
+      scope: "https://graph.microsoft.com/.default",
+      grant_type: "client_credentials"
+    }).toString()
+  });
+
+  const data = await res.json();
+  if (!data.access_token) throw new Error(data.error_description || "Token failed");
+  cachedGroupToken = data.access_token;
+  groupTokenExpiry = Date.now() + (data.expires_in * 1000);
+  log("info", "Graph token acquired for group checks");
+  return cachedGroupToken;
+}
+
+async function checkGroupMembership(userEmail, groupName) {
+  try {
+    const token = await getGroupCheckToken();
+
+    // Use $filter to find the specific group
+    const groupsRes = await fetch(`https://graph.microsoft.com/v1.0/groups?$filter=displayName eq '${groupName}'&$select=id,displayName`, {
+      headers: { "Authorization": `Bearer ${token}` }
+    });
+    const groups = await groupsRes.json();
+    const group = groups.value?.[0];
+    if (!group) {
+      log("warn", "Group not found in Azure AD", { groupName });
+      return false;
+    }
+
+    // Get user ID first
+    const userRes = await fetch(`https://graph.microsoft.com/v1.0/users?$filter=mail eq '${userEmail}' or userPrincipalName eq '${userEmail}'&$select=id`, {
+      headers: { "Authorization": `Bearer ${token}` }
+    });
+    const userData = await userRes.json();
+    const userId = userData.value?.[0]?.id;
+    if (!userId) {
+      log("debug", "User not found in Azure AD", { userEmail });
+      return false;
+    }
+
+    // Use checkMemberGroups to directly check membership (handles any group size)
+    const checkRes = await fetch(`https://graph.microsoft.com/v1.0/users/${userId}/checkMemberGroups`, {
+      method: "POST",
+      headers: { 
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ groupIds: [group.id] })
+    });
+    const checkData = await checkRes.json();
+    const isMember = checkData.value?.includes(group.id);
+
+    log("debug", "Group membership check", { userEmail, groupName, isMember });
+    return isMember;
+  } catch (e) {
+    log("error", "Group check failed", { error: e.message });
+    return false;
+  }
+}
+
+
+// Fetch user data from Azure AD when not found in local database
+async function fetchUserFromAzureAD(userEmail) {
+  try {
+    const token = await getGroupCheckToken();
+
+    // Search for user by email or UPN - include companyName for %%Company%%
+    const searchRes = await fetch(
+      `https://graph.microsoft.com/v1.0/users?$filter=mail eq '${userEmail}' or userPrincipalName eq '${userEmail}'&$select=displayName,mail,jobTitle,department,mobilePhone,businessPhones,companyName,streetAddress,postalCode`,
+      { headers: { "Authorization": `Bearer ${token}` } }
+    );
+    const searchData = await searchRes.json();
+
+    if (searchData.value && searchData.value.length > 0) {
+      const adUser = searchData.value[0];
+      const mobilePhone = adUser.mobilePhone || "";
+      const businessPhone = (adUser.businessPhones && adUser.businessPhones[0]) || "";
+      log("info", "Fetched user from Azure AD", {
+        email: userEmail,
+        displayName: adUser.displayName,
+        title: adUser.jobTitle,
+        mobilePhone: mobilePhone,
+        company: adUser.companyName
+      });
+      return {
+        email: adUser.mail || userEmail,
+        display_name: adUser.displayName || "",
+        title: adUser.jobTitle || "",
+        phone: businessPhone || mobilePhone,
+        mobile_phone: mobilePhone || businessPhone,  // Fall back to business phone
+        department: adUser.department || "",
+        company: adUser.companyName || "Surterre Properties",  // Default company name
+        street_address: (adUser.streetAddress || "").replace(/\s*•\s*/g, " | "),
+        zip_code: adUser.postalCode || ""
+      };
+    }
+
+    log("warn", "User not found in Azure AD", { email: userEmail });
+    return null;
+  } catch (e) {
+    log("error", "Azure AD user fetch failed", { email: userEmail, error: e.message });
+    return null;
+  }
+}
+
+async function getTemplateByGroupRule(senderEmail) {
+  try {
+    const rulesResult = await pool.query(
+      "SELECT * FROM rules WHERE enabled = true AND conditions->'group' IS NOT NULL ORDER BY priority DESC"
+    );
+
+    for (const rule of rulesResult.rows) {
+      const groupName = rule.conditions.group;
+      const templateId = rule.actions.template_id;
+      if (!groupName || !templateId) continue;
+
+      const isMember = await checkGroupMembership(senderEmail, groupName);
+      if (isMember) {
+        const templateResult = await pool.query("SELECT * FROM templates WHERE id = $1", [templateId]);
+        if (templateResult.rows.length > 0) {
+          log("info", "Found group-based template", { sender: senderEmail, group: groupName, template: templateResult.rows[0].name });
+          return templateResult.rows[0];
+        }
+      }
+    }
+    return null;
+  } catch (e) {
+    log("error", "getTemplateByGroupRule failed", { error: e.message });
+    return null;
+  }
+}
+
+async function injectSignature(parsed, senderEmail) {
+  try {
+    if (!senderEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail)) {
+      return { html: parsed.html, text: parsed.text, modified: false, templateName: null };
+    }
+
+    // FIRST: Check for group-based template rules
+    let user = null;
+    const groupTemplate = await getTemplateByGroupRule(senderEmail);
+
+    if (groupTemplate) {
+      log("info", "Using group-based template", { sender: senderEmail, template: groupTemplate.name });
+      const userResult = await pool.query("SELECT * FROM users WHERE LOWER(email) = LOWER($1)", [senderEmail]);
+
+      if (userResult.rows.length > 0) {
+        user = userResult.rows[0];
+      } else {
+        // User not in local DB - fetch from Azure AD
+        const adUser = await fetchUserFromAzureAD(senderEmail);
+        user = adUser || { email: senderEmail, display_name: "", title: "", phone: "", department: "" };
+      }
+
+      user.html_template = groupTemplate.html_template;
+      user.text_template = groupTemplate.text_template;
+      user.template_name = groupTemplate.name;
+    } else {
+      // FALLBACK: Check individual user assignment
+      const result = await pool.query(
+        `SELECT u.*, t.html_template, t.text_template, t.name as template_name
+         FROM users u LEFT JOIN templates t ON u.assigned_template = t.id
+         WHERE LOWER(u.email) = LOWER($1) AND u.signature_enabled = true AND t.id IS NOT NULL`,
+        [senderEmail]
+      );
+
+      if (result.rows.length === 0) {
+        log("info", "No signature configured", { sender: sanitizeForLog(senderEmail) });
+        return { html: parsed.html, text: parsed.text, modified: false, templateName: null };
+      }
+      user = result.rows[0];
+    }
+
+    if (hasExistingSignature(parsed.html, parsed.text)) {
+      log("info", "Signature already exists, skipping");
+      return { html: parsed.html, text: parsed.text, modified: false, skipped: "duplicate", templateName: user.template_name };
+    }
+
+    log("info", "Injecting signature", { sender: sanitizeForLog(senderEmail), displayName: sanitizeForLog(user.display_name) });
+
+    const userData = {
+      displayName: user.display_name || "",
+      title: user.title || "",
+      phone: user.phone || "",
+      mobilePhone: user.mobile_phone || user.phone || "",
+      department: user.department || "",
+      email: user.email || "",
+      company: user.company || "",
+      streetAddress: (user.street_address || "").replace(/\s*•\s*/g, " | "),
+      zipCode: user.zip_code || "",
+    };
+
+    // CustomAttribute1 is typically the agent's website URL
+    const customAttribute1 = user.custom_attribute1 || "";
+
+    let signatureHtml = (user.html_template || "")
+      .replace(/%%DisplayName%%/gi, escapeHtml(userData.displayName))
+      .replace(/%%Title%%/gi, escapeHtml(userData.title))
+      .replace(/%%PhoneNumber%%/gi, escapeHtml(userData.phone))
+      .replace(/%%Phone%%/gi, escapeHtml(userData.phone))
+      .replace(/%%MobileNumber%%/gi, escapeHtml(userData.mobilePhone))
+      .replace(/%%MobilePhone%%/gi, escapeHtml(userData.mobilePhone))
+      .replace(/%%Department%%/gi, escapeHtml(userData.department))
+      .replace(/%%Email%%/gi, escapeHtml(userData.email))
+      .replace(/%%Company%%/gi, escapeHtml(userData.company))
+      .replace(/%%ZipCode%%/gi, escapeHtml(userData.zipCode))
+      .replace(/%%StreetAddress%%/gi, escapeHtml(userData.streetAddress));
+
+    // Handle CustomAttribute1 (website) - remove the link and "|" if empty
+    if (customAttribute1) {
+      signatureHtml = signatureHtml.replace(/%%CustomAttribute1%%/gi, escapeHtml(customAttribute1));
+    } else {
+      // Remove the entire link element and trailing " | " when no website
+      signatureHtml = signatureHtml
+        .replace(/<a[^>]*href="%%CustomAttribute1%%"[^>]*>%%CustomAttribute1%%<\/a>\s*\|\s*/gi, "")
+        .replace(/%%CustomAttribute1%%\s*\|\s*/gi, "")
+        .replace(/%%CustomAttribute1%%/gi, "");
+    }
+
+    let signatureText = (user.text_template || htmlToPlainText(user.html_template || ""))
+      .replace(/%%DisplayName%%/gi, userData.displayName)
+      .replace(/%%Title%%/gi, userData.title)
+      .replace(/%%PhoneNumber%%/gi, userData.phone)
+      .replace(/%%Phone%%/gi, userData.phone)
+      .replace(/%%MobileNumber%%/gi, userData.mobilePhone)
+      .replace(/%%MobilePhone%%/gi, userData.mobilePhone)
+      .replace(/%%Department%%/gi, userData.department)
+      .replace(/%%Email%%/gi, userData.email)
+      .replace(/%%Company%%/gi, userData.company)
+      .replace(/%%ZipCode%%/gi, userData.zipCode)
+      .replace(/%%StreetAddress%%/gi, userData.streetAddress)
+      .replace(/%%CustomAttribute1%%\s*\|\s*/gi, customAttribute1 ? customAttribute1 + " | " : "")
+      .replace(/%%CustomAttribute1%%/gi, customAttribute1)
+      .replace(/%%CustomAttribute1%%/gi, "");
+
+    let html = parsed.html || "";
+    let text = parsed.text || "";
+    let wasPlainText = !parsed.html;
+
+    if (wasPlainText && text) {
+      const escapedText = escapeHtml(text).replace(/\n/g, "<br>\n");
+      html = `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #333;"><div>${escapedText}</div></body></html>`;
+    }
+
+    const insertIndex = findReplyInsertionPoint(html);
+    const wrappedSignatureHtml = `<br><br><!-- SignatureAI -->${signatureHtml}<!-- /SignatureAI -->`;
+
+    if (insertIndex > -1) {
+      html = html.slice(0, insertIndex) + wrappedSignatureHtml + html.slice(insertIndex);
+      log("debug", "Smart placement: inserted before reply", { insertIndex });
+    } else {
+      const bodyCloseMatch = html.match(/<\/body>/i);
+      if (bodyCloseMatch) {
+        html = html.slice(0, bodyCloseMatch.index) + wrappedSignatureHtml + html.slice(bodyCloseMatch.index);
+      } else {
+        html = html + wrappedSignatureHtml;
+      }
+      log("debug", "Appended at end");
+    }
+
+    text = text + "\n\n--\n" + signatureText;
+
+    return { html, text, modified: true, templateName: user.template_name, wasPlainText };
+  } catch (error) {
+    log("error", "Signature injection error", { error: error.message });
+    return { html: parsed.html, text: parsed.text, modified: false, error: error.message };
+  }
+}
+
+// Send email via Microsoft Graph API
+async function sendViaGraphAPI(senderEmail, mailOptions) {
+  if (!graphClient) {
+    throw new Error("Graph client not initialized");
+  }
+
+  const message = {
+    subject: mailOptions.subject || "(no subject)",
+    body: {
+      contentType: mailOptions.html ? "HTML" : "Text",
+      content: mailOptions.html || mailOptions.text || "",
+    },
+    toRecipients: parseRecipients(mailOptions.to),
+    ccRecipients: parseRecipients(mailOptions.cc),
+    replyTo: parseRecipients(mailOptions.replyTo),
+  };
+
+  // Add attachments if present
+  if (mailOptions.attachments && mailOptions.attachments.length > 0) {
+    message.attachments = mailOptions.attachments.map(att => ({
+      "@odata.type": "#microsoft.graph.fileAttachment",
+      name: att.filename || "attachment",
+      contentType: att.contentType || "application/octet-stream",
+      contentBytes: att.content.toString("base64"),
+      contentId: att.cid || undefined,
+      isInline: att.contentDisposition === "inline",
+    }));
+  }
+
+  // Add headers
+  if (mailOptions.references || mailOptions.inReplyTo) {
+    message.internetMessageHeaders = [];
+    if (mailOptions.references) {
+      message.internetMessageHeaders.push({
+        name: "References",
+        value: Array.isArray(mailOptions.references) ? mailOptions.references.join(" ") : mailOptions.references,
+      });
+    }
+    if (mailOptions.inReplyTo) {
+      message.internetMessageHeaders.push({
+        name: "In-Reply-To",
+        value: mailOptions.inReplyTo,
+      });
+    }
+    message.internetMessageHeaders.push({
+      name: "X-SignatureAI-Processed",
+      value: "true",
+    });
+    message.internetMessageHeaders.push({
+      name: "X-SignatureAI-Version",
+      value: "2.5.0",
+    });
+  }
+
+  await graphClient.api(`/users/${senderEmail}/sendMail`).post({ message, saveToSentItems: true });
+  log("info", "Email sent via Graph API", { sender: senderEmail, method: "oauth2" });
+}
+
+function parseRecipients(recipientStr) {
+  if (!recipientStr) return [];
+
+  // Handle string format "Name <email>" or just "email"
+  const recipients = [];
+  const parts = recipientStr.split(",").map(s => s.trim()).filter(Boolean);
+
+  for (const part of parts) {
+    const match = part.match(/^(?:"?([^"<]*)"?\s*)?<?([^>]+@[^>]+)>?$/);
+    if (match) {
+      recipients.push({
+        emailAddress: {
+          name: match[1]?.trim() || undefined,
+          address: match[2].trim(),
+        },
+      });
+    }
+  }
+
+  return recipients;
+}
+
+// Send email with fallback
+async function sendEmail(senderEmail, mailOptions, rawEmail) {
+  // Try Graph API first if available and sender is from our domain
+  if (CONFIG.useGraphAPI && graphClient && senderEmail.toLowerCase().endsWith("@surterreproperties.com")) {
+    try {
+      await sendViaGraphAPI(senderEmail, mailOptions);
+      return { method: "graph_api" };
+    } catch (error) {
+      log("error", "Graph API send failed, NOT falling back to SMTP to prevent loop", { error: error.message });
+    }
+  }
+
+  // Fallback to SMTP relay
+  if (rawEmail) {
+    await smtpTransporter.sendMail({
+      envelope: mailOptions.envelope,
+      raw: rawEmail,
+    });
+  } else {
+    await smtpTransporter.sendMail(mailOptions);
+  }
+  return { method: "smtp_relay" };
+}
+
+const server = new SMTPServer({
+  secure: false,
+  authOptional: true,
+  disabledCommands: ["AUTH"],
+  size: CONFIG.maxEmailSize,
+  socketTimeout: CONFIG.connectionTimeout,
+  closeTimeout: 30000,
+
+  onData(stream, session, callback) {
+    const chunks = [];
+    let totalSize = 0;
+
+    stream.on("data", (chunk) => {
+      totalSize += chunk.length;
+      if (totalSize > CONFIG.maxEmailSize) {
+        stream.destroy();
+        callback(new Error("Message size exceeds limit"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    stream.on("end", async () => {
+      try {
+        const emailData = Buffer.concat(chunks).toString();
+        const parsed = await simpleParser(emailData);
+
+        const senderEmail = parsed.from?.value?.[0]?.address || "";
+        const recipientEmail = parsed.to?.value?.[0]?.address || "";
+        const subject = parsed.subject || "(no subject)";
+        const messageKey = `${parsed.messageId || ""}-${senderEmail}-${recipientEmail}`;
+
+        if (processedMessages.has(messageKey)) {
+          log("info", "Duplicate message detected, passing through");
+          await sendEmail(senderEmail, {
+            envelope: { from: parsed.from?.value?.[0]?.address, to: (parsed.to?.value || []).map((r) => r.address) },
+          }, emailData);
+          callback();
+          return;
+        }
+
+        if (parsed.headers?.get("x-signatureai-processed")) {
+          log("info", "Already processed (header found), passing through");
+          await sendEmail(senderEmail, {
+            envelope: { from: parsed.from?.value?.[0]?.address, to: (parsed.to?.value || []).map((r) => r.address) },
+          }, emailData);
+          callback();
+          return;
+        }
+
+        processedMessages.set(messageKey, Date.now());
+
+        log("info", "Processing email", { sender: sanitizeForLog(senderEmail), recipient: sanitizeForLog(recipientEmail), hasHtml: !!parsed.html, hasText: !!parsed.text });
+
+        const { html, text, modified, skipped, templateName, error, wasPlainText } = await injectSignature(parsed, senderEmail);
+
+        const allRecipients = [
+          ...(parsed.to?.value || []).map((r) => r.address),
+          ...(parsed.cc?.value || []).map((r) => r.address),
+          ...(parsed.bcc?.value || []).map((r) => r.address),
+        ].filter(Boolean);
+
+        const mailOptions = {
+          envelope: { from: parsed.from?.value?.[0]?.address, to: allRecipients },
+          from: parsed.from?.text,
+          to: parsed.to?.text,
+          cc: parsed.cc?.text,
+          replyTo: parsed.replyTo?.text,
+          subject: parsed.subject,
+          references: parsed.references,
+          inReplyTo: parsed.inReplyTo,
+          headers: { "X-SignatureAI-Processed": "true", "X-SignatureAI-Version": "2.5.0" },
+          attachments: parsed.attachments?.map((att) => ({
+            filename: att.filename,
+            content: att.content,
+            contentType: att.contentType,
+            cid: att.cid,
+            contentDisposition: att.contentDisposition,
+          })),
+        };
+
+        let sendResult;
+        if (modified) {
+          mailOptions.html = html;
+          mailOptions.text = text;
+          sendResult = await sendEmail(senderEmail, mailOptions, null);
+          log("info", "Signature added", { wasPlainText, method: sendResult.method });
+        } else {
+          // CRITICAL: Add X-SignatureAI-Processed header to prevent mail loops
+          // Insert header after first line of raw email
+          const headerToAdd = "X-SignatureAI-Processed: true\r\nX-SignatureAI-Version: 2.5.0\r\n";
+          const firstLineEnd = emailData.indexOf("\r\n");
+          const modifiedEmailData = firstLineEnd > -1
+            ? emailData.slice(0, firstLineEnd + 2) + headerToAdd + emailData.slice(firstLineEnd + 2)
+            : headerToAdd + emailData;
+          sendResult = await sendEmail(senderEmail, mailOptions, modifiedEmailData);
+          log("info", "Passthrough: email forwarded with loop-prevention header", { method: sendResult.method });
+        }
+
+        if (modified) {
+          await logProcessing(senderEmail, recipientEmail, subject, "signature_added", templateName, "success", `Signature injected via ${sendResult.method}${wasPlainText ? " (plain->HTML)" : ""}`);
+        } else if (skipped === "duplicate") {
+          await logProcessing(senderEmail, recipientEmail, subject, "skipped", templateName, "success", "Anti-stacking: signature exists");
+        } else if (error) {
+          await logProcessing(senderEmail, recipientEmail, subject, "error", null, "error", error);
+        } else {
+          await logProcessing(senderEmail, recipientEmail, subject, "passthrough", null, "success", "No template assigned");
+        }
+
+        callback();
+      } catch (error) {
+        log("error", "Processing error - attempting passthrough", { error: error.message });
+        // CRITICAL: Never lose emails - try to forward original on any error
+        try {
+          const emailData = Buffer.concat(chunks).toString();
+          await smtpTransporter.sendMail({
+            envelope: { from: session.envelope?.mailFrom?.address, to: session.envelope?.rcptTo?.map(r => r.address) },
+            raw: emailData
+          });
+          log("info", "Emergency passthrough succeeded");
+          callback();
+        } catch (fallbackError) {
+          log("error", "Emergency passthrough also failed", { error: fallbackError.message });
+          callback(); // Still accept to prevent bounce loops - email may be lost but won't bounce back
+        }
+      }
+    });
+
+    stream.on("error", (err) => {
+      log("error", "Stream error", { error: err.message });
+      callback(); // Accept anyway to prevent bounces
+    });
+  },
+
+  onConnect(session, callback) {
+    log("debug", "Connection established", { remoteAddress: session.remoteAddress });
+    callback();
+  },
+
+  onClose(session) {
+    log("debug", "Connection closed", { remoteAddress: session.remoteAddress });
+  },
+});
+
+function gracefulShutdown(signal) {
+  log("info", `Received ${signal}, shutting down gracefully...`);
+  clearInterval(cleanupInterval);
+  server.close(() => {
+    log("info", "SMTP server closed");
+    pool.end(() => {
+      log("info", "Database pool closed");
+      process.exit(0);
+    });
+  });
+  setTimeout(() => process.exit(1), 30000);
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("uncaughtException", (err) => { log("error", "Uncaught exception", { error: err.message }); gracefulShutdown("uncaughtException"); });
+process.on("unhandledRejection", (reason) => log("error", "Unhandled rejection", { reason: String(reason) }));
+
+server.listen(CONFIG.port, CONFIG.host, () => {
+  log("info", "SignatureAI SMTP Filter started", {
+    port: CONFIG.port,
+    host: CONFIG.host,
+    version: "2.5.0",
+    graphAPI: CONFIG.useGraphAPI && graphClient ? "enabled" : "disabled"
+  });
+});
+
+server.on("error", (err) => log("error", "SMTP Server error", { error: err.message }));

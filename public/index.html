@@ -1,0 +1,1841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SignatureAI - Management Console</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    /* Custom Fonts */
+    @font-face { font-family: 'Hangoe'; src: url('/fonts/Hangoe.ttf') format('truetype'); }
+    @font-face { font-family: 'Hangoe Italic'; src: url('/fonts/Hangoe-Italic.ttf') format('truetype'); }
+    @font-face { font-family: 'Hangoe Condensed'; src: url('/fonts/Hangoe-Condensed.ttf') format('truetype'); }
+    @font-face { font-family: 'Hangoe Text'; src: url('/fonts/Hangoe-Text.ttf') format('truetype'); }
+    @font-face { font-family: 'Lato'; src: url('/fonts/Lato-Regular.ttf') format('truetype'); }
+    @font-face { font-family: 'Lato Light'; src: url('/fonts/Lato-Light.ttf') format('truetype'); }
+    @font-face { font-family: 'Lato Bold'; src: url('/fonts/Lato-Bold.ttf') format('truetype'); }
+    @font-face { font-family: 'Lato Black'; src: url('/fonts/Lato-Black.ttf') format('truetype'); }
+    @font-face { font-family: 'Lato Thin'; src: url('/fonts/Lato-Thin.ttf') format('truetype'); }
+    @font-face { font-family: 'Ravensara'; src: url('/fonts/Ravensara_regular.otf') format('opentype'); }
+    @font-face { font-family: 'Ravensara Light'; src: url('/fonts/Ravensara_light.otf') format('opentype'); }
+    @font-face { font-family: 'Ravensara Bold'; src: url('/fonts/Ravensara_bold.otf') format('opentype'); }
+    @font-face { font-family: 'Ravensara Sans'; src: url('/fonts/Ravensara_sans_regular.otf') format('opentype'); }
+    @font-face { font-family: 'Ravensara Sans Light'; src: url('/fonts/Ravensara_sans_light.otf') format('opentype'); }
+    @font-face { font-family: 'Ravensara Sans Bold'; src: url('/fonts/Ravensara_sans_bold.otf') format('opentype'); }
+    @font-face { font-family: 'Great Vibes'; src: url('/fonts/GreatVibes-Regular.ttf') format('truetype'); }
+    @font-face { font-family: 'Alex Brush'; src: url('/fonts/AlexBrush-Regular.ttf') format('truetype'); }
+    @font-face { font-family: 'Lovely Stories'; src: url('/fonts/LovelyStories.otf') format('opentype'); }
+    @font-face { font-family: 'Dancing Script'; src: url('/fonts/DancingScript.ttf') format('truetype'); }
+
+    :root { --primary: #3d6964; --primary-dark: #19363b; --accent: #e56f08; }
+    body { background: #f5f6fa; }
+    .sidebar { background: var(--primary-dark); min-height: 100vh; width: 250px; position: fixed; left: 0; top: 0; }
+    .sidebar .brand { padding: 20px; color: white; font-size: 1.4rem; font-weight: bold; border-bottom: 1px solid rgba(255,255,255,0.1); }
+    .sidebar .nav-link { color: rgba(255,255,255,0.7); padding: 12px 20px; display: flex; align-items: center; gap: 10px; }
+    .sidebar .nav-link:hover, .sidebar .nav-link.active { color: white; background: rgba(255,255,255,0.1); }
+    .sidebar .nav-link i { font-size: 1.2rem; }
+    .main-content { margin-left: 250px; padding: 20px 30px; }
+    .top-bar { background: white; padding: 15px 30px; margin: -20px -30px 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); display: flex; justify-content: space-between; align-items: center; }
+    .stat-card { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+    .stat-card h3 { font-size: 2rem; color: var(--primary-dark); margin: 0; }
+    .stat-card p { color: #666; margin: 5px 0 0; }
+    .stat-card i { font-size: 2.5rem; color: var(--primary); opacity: 0.3; }
+    .card { border: none; box-shadow: 0 2px 8px rgba(0,0,0,0.05); border-radius: 10px; }
+    .card-header { background: white; border-bottom: 1px solid #eee; font-weight: 600; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); }
+    .btn-primary:hover { background: var(--primary-dark); border-color: var(--primary-dark); }
+    .page { display: none; }
+    .page.active { display: block; }
+    .signature-preview { border: 1px solid #ddd; padding: 20px; background: white; border-radius: 8px; margin-top: 15px; }
+    .template-card { border: 2px solid #eee; border-radius: 10px; padding: 15px; cursor: pointer; transition: all 0.2s; }
+    .template-card:hover { border-color: var(--primary); }
+    .user-avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+    .log-entry { font-family: monospace; font-size: 0.85rem; padding: 8px 12px; border-bottom: 1px solid #eee; }
+    .log-entry:nth-child(even) { background: #f8f9fa; }
+    .log-success { color: #28a745; }
+    .log-error { color: #dc3545; }
+    .log-skip { color: #6c757d; }
+    .service-status { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+    .service-online { background: #28a745; }
+    .service-offline { background: #dc3545; }
+
+    /* Visual Designer Styles */
+    .designer-container { display: grid; grid-template-columns: 280px 1fr 300px; gap: 15px; min-height: 500px; }
+    .designer-panel { background: #f8f9fa; border-radius: 8px; padding: 15px; }
+    .designer-panel h6 { color: var(--primary-dark); border-bottom: 2px solid var(--primary); padding-bottom: 8px; margin-bottom: 12px; font-size: 0.9rem; }
+    .element-toolbar { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 15px; }
+    .element-toolbar .btn { font-size: 0.75rem; padding: 4px 8px; }
+    .element-list { max-height: 250px; overflow-y: auto; }
+    .element-item { background: white; border: 1px solid #ddd; border-radius: 6px; padding: 10px; margin-bottom: 8px; cursor: pointer; transition: all 0.2s; }
+    .element-item:hover { border-color: var(--primary); }
+    .element-item.selected { border-color: var(--primary); background: #e8f4f3; }
+    .element-item .element-name { font-weight: 500; font-size: 0.85rem; }
+    .element-item .element-type { font-size: 0.7rem; color: #888; }
+    .props-group { margin-bottom: 12px; }
+    .props-group label { font-size: 0.8rem; color: #666; margin-bottom: 4px; display: block; }
+    .props-group input, .props-group select { font-size: 0.85rem; }
+    .props-row { display: flex; gap: 8px; align-items: center; }
+    .props-row input[type="color"] { width: 40px; height: 32px; padding: 2px; border: 1px solid #ddd; border-radius: 4px; }
+    .preview-canvas { background: white; border: 1px solid #ddd; border-radius: 8px; min-height: 450px; padding: 0; position: relative; overflow: hidden; }
+    .preview-canvas img { max-width: 100%; }
+    .preview-canvas-drag { position: relative; min-height: 450px; cursor: default; user-select: none; }
+    .drag-element { position: absolute; cursor: move; padding: 4px 8px; border: 2px solid transparent; border-radius: 4px; transition: border-color 0.15s; }
+    .drag-element:hover { border-color: rgba(61, 105, 100, 0.3); }
+    .drag-element.selected { border-color: var(--primary); background: rgba(61, 105, 100, 0.05); }
+    .drag-element.dragging { opacity: 0.8; z-index: 1000; }
+    .tab-content-designer { padding-top: 15px; }
+    .font-select { font-size: 0.85rem; }
+    .design-settings { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 12px; margin-top: 15px; }
+    .checkbox-inline { display: flex; align-items: center; gap: 8px; }
+    .checkbox-inline input { width: 16px; height: 16px; }
+
+    /* Custom fonts for signature preview */
+    @font-face { font-family: 'Lovely Stories'; src: url('/api/designer/fonts/LovelyStories.otf') format('opentype'); font-display: swap; }
+    @font-face { font-family: 'Ravensara Sans'; src: url('/api/designer/fonts/Ravensara_sans_regular.otf') format('opentype'); font-display: swap; }
+    @font-face { font-family: 'Ravensara Sans Light'; src: url('/api/designer/fonts/Ravensara_sans_light.otf') format('opentype'); font-display: swap; }
+    @font-face { font-family: 'Ravensara'; src: url('/api/designer/fonts/Ravensara_regular.otf') format('opentype'); font-display: swap; }
+    @font-face { font-family: 'Lato'; src: url('/api/designer/fonts/Lato-Regular.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Lato Light'; src: url('/api/designer/fonts/Lato-Light.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Lato Bold'; src: url('/api/designer/fonts/Lato-Bold.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Hangoe'; src: url('/api/designer/fonts/Hangoe.ttf') format('truetype'); font-display: swap; }
+    @font-face { font-family: 'Hangoe Italic'; src: url('/api/designer/fonts/Hangoe-Italic.ttf') format('truetype'); font-display: swap; }
+  </style>
+</head>
+<body>
+  <div class="sidebar">
+    <div class="brand" style="text-align: center;"><i class="bi bi-envelope-check"></i> SignatureAI<div style="font-size: 0.5em; font-weight: normal; opacity: 0.7; margin-top: 2px; text-align: center;">By Surterre Properties</div></div>
+    <nav class="nav flex-column mt-3">
+      <a class="nav-link active" href="#" data-page="dashboard" data-bs-toggle="tooltip" data-bs-placement="right" title="Overview of email processing stats, service health, and recent activity"><i class="bi bi-speedometer2"></i> Dashboard</a>
+      <a class="nav-link" href="#" data-page="users" data-bs-toggle="tooltip" data-bs-placement="right" title="View and manage users synced from Azure AD with signature assignments"><i class="bi bi-people"></i> Users</a>
+      <a class="nav-link" href="#" data-page="groups" data-bs-toggle="tooltip" data-bs-placement="right" title="Manage AgentsSignatureAI-UAT and StaffSignatureAI-UAT group memberships"><i class="bi bi-microsoft"></i> Azure Groups</a>
+      <a class="nav-link" href="#" data-page="templates" data-bs-toggle="tooltip" data-bs-placement="right" title="Edit HTML signature templates for Agents and Staff groups"><i class="bi bi-file-earmark-richtext"></i> Templates</a>
+      <a class="nav-link" href="#" data-page="logs" data-bs-toggle="tooltip" data-bs-placement="right" title="View real-time email processing logs and errors"><i class="bi bi-journal-text"></i> Logs</a>
+      <a class="nav-link" href="#" data-page="settings" data-bs-toggle="tooltip" data-bs-placement="right" title="Configure SMTP, Graph API, and system settings"><i class="bi bi-gear"></i> Settings</a>
+      <a class="nav-link" href="/render-names" data-bs-toggle="tooltip" data-bs-placement="right" title="Render name+title PNGs for CodeTwo signatures"><i class="bi bi-brush"></i> Name Renderer</a>
+    </nav>
+    <div class="mt-auto p-3" style="position:absolute;bottom:0;width:100%;">
+      <div class="text-white-50 small">Logged in as:</div>
+      <div class="text-white" id="userName">Loading...</div>
+      <a href="/logout" class="btn btn-outline-light btn-sm mt-2 w-100">Logout</a>
+    </div>
+  </div>
+
+  <div class="main-content">
+    <div class="top-bar">
+      <h4 class="mb-0" id="pageTitle">Dashboard</h4>
+      <span class="badge bg-success" id="systemStatus"><i class="bi bi-check-circle"></i> System Online</span>
+    </div>
+
+    <!-- Dashboard -->
+    <div class="page active" id="page-dashboard">
+      <div class="row g-4 mb-4">
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="statUsers">-</h3><p>Active Users</p></div>
+            <i class="bi bi-people"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="statTemplates">-</h3><p>Templates</p></div>
+            <i class="bi bi-file-earmark-richtext"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="statProcessed">-</h3><p>Emails Today</p></div>
+            <i class="bi bi-envelope"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="statSignatures">-</h3><p>Signatures Added</p></div>
+            <i class="bi bi-pen"></i>
+          </div>
+        </div>
+      </div>
+      <div class="row g-4">
+        <div class="col-md-8">
+          <div class="card">
+            <div class="card-header">Recent Activity</div>
+            <div class="card-body p-0" id="recentActivity" style="max-height:400px;overflow-y:auto;"><div class="p-4 text-center text-muted">Loading...</div></div>
+          </div>
+        </div>
+        <div class="col-md-4">
+          <div class="card">
+            <div class="card-header">System Status</div>
+            <div class="card-body" id="servicesList">
+              <div class="text-center text-muted">Loading...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Users -->
+    <div class="page" id="page-users">
+      <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+          <button class="btn btn-primary" onclick="showAddUserModal()"><i class="bi bi-plus-lg"></i> Add User</button>
+          <button class="btn btn-outline-primary" onclick="syncAzureUsers()"><i class="bi bi-arrow-repeat"></i> Sync from Azure AD</button>
+        </div>
+        <input type="text" class="form-control" style="width:250px" placeholder="Search users..." id="userSearch" onkeyup="filterUsers()">
+      </div>
+      <div class="card">
+        <div class="card-body p-0">
+          <table class="table table-hover mb-0">
+            <thead><tr><th>User</th><th>Title</th><th>Department</th><th>Template</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="usersTable"><tr><td colspan="6" class="text-center p-4">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Templates -->
+    <div class="page" id="page-templates">
+      <div class="mb-4"><button class="btn btn-primary" onclick="showTemplateModal()"><i class="bi bi-plus-lg"></i> New Template</button></div>
+      <div class="row g-4" id="templatesGrid"><div class="col-12 text-center p-4">Loading...</div></div>
+    </div>
+
+    <!-- Azure Groups -->
+    <div class="page" id="page-groups">
+      <div class="row g-4">
+        <!-- Agents Group -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-people-fill me-2"></i>AgentsSignatureAI-UAT</span>
+              <span class="badge bg-light text-primary" id="agentsCount">0 members</span>
+            </div>
+            <div class="card-body">
+              <p class="text-muted small mb-3">Real estate agents using SignatureAI for email signatures</p>
+              <p class="small"><strong>Email:</strong> <code>agentssignatureai-uat@surterreproperties.com</code></p>
+              <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr><th>Name</th><th>Email</th><th>Title</th></tr>
+                  </thead>
+                  <tbody id="agentsMembersList">
+                    <tr><td colspan="3" class="text-center text-muted">Loading...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Staff Group -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+              <span><i class="bi bi-people-fill me-2"></i>StaffSignatureAI-UAT</span>
+              <span class="badge bg-light text-success" id="staffCount">0 members</span>
+            </div>
+            <div class="card-body">
+              <p class="text-muted small mb-3">Staff members using SignatureAI for email signatures</p>
+              <p class="small"><strong>Email:</strong> <code>staffsignatureai-uat@surterreproperties.com</code></p>
+              <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr><th>Name</th><th>Email</th><th>Title</th></tr>
+                  </thead>
+                  <tbody id="staffMembersList">
+                    <tr><td colspan="3" class="text-center text-muted">Loading...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-4">
+        <div class="card-header"><i class="bi bi-info-circle me-2"></i>About SignatureAI Groups</div>
+        <div class="card-body">
+          <p class="mb-2">These Azure AD groups control which users have their emails processed by SignatureAI:</p>
+          <ul class="mb-0">
+            <li><strong>AgentsSignatureAI-UAT:</strong> Real estate agents - uses the agent signature template with website, mobile, etc.</li>
+            <li><strong>StaffSignatureAI-UAT:</strong> Staff members - uses the staff signature template</li>
+          </ul>
+          <hr>
+          <p class="text-muted small mb-0">
+            <i class="bi bi-eye me-1"></i>
+            <strong>Read-only view.</strong> To add or remove members, use the Azure Portal or Microsoft 365 Admin Center.
+            Members in these groups will have their outbound emails automatically signed by SignatureAI.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Logs -->
+        <div class="page" id="page-logs">
+      <div class="row g-4 mb-4">
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="logStatTotal" class="text-primary">-</h3><p>Total Today</p></div>
+            <i class="bi bi-envelope"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="logStatSigned" class="text-success">-</h3><p>Signed</p></div>
+            <i class="bi bi-check-circle"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="logStatSkipped" class="text-warning">-</h3><p>Skipped</p></div>
+            <i class="bi bi-skip-forward"></i>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="stat-card d-flex justify-content-between align-items-center">
+            <div><h3 id="logStatErrors" class="text-danger">-</h3><p>Errors</p></div>
+            <i class="bi bi-exclamation-triangle"></i>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <span>Email Processing Logs <span id="liveIndicator" class="badge bg-danger" style="display:none;"><i class="bi bi-circle-fill"></i> LIVE</span></span>
+          <div class="d-flex gap-2 flex-wrap">
+            <select class="form-select form-select-sm" id="logFilterStatus" style="width:auto;" onchange="loadLogs()">
+              <option value="">All Status</option>
+              <option value="success">Success</option>
+              <option value="error">Errors Only</option>
+            </select>
+            <select class="form-select form-select-sm" id="logFilterAction" style="width:auto;" onchange="loadLogs()">
+              <option value="">All Actions</option>
+              <option value="signature_added">Signed</option>
+              <option value="skipped">Skipped</option>
+              <option value="passthrough">Passthrough</option>
+              <option value="error">Error</option>
+            </select>
+            <input type="text" class="form-control form-control-sm" id="logFilterSender" placeholder="Filter sender..." style="width:150px;" onkeyup="debounceLoadLogs()">
+            <button class="btn btn-sm btn-outline-secondary" onclick="exportLogs()"><i class="bi bi-download"></i> Export</button>
+            <button class="btn btn-sm btn-outline-primary" onclick="loadLogs()"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>
+        </div>
+        <div class="card-body p-0" style="max-height:500px;overflow-y:auto;" id="logsContainer">
+          <div class="p-4 text-center text-muted">Loading...</div>
+        </div>
+        <div class="card-footer d-flex justify-content-between align-items-center">
+          <small class="text-muted">Showing <span id="logShowingCount">0</span> of <span id="logTotalCount">0</span></small>
+          <nav><ul class="pagination pagination-sm mb-0" id="logPagination"></ul></nav>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="page" id="page-settings">
+      <!-- Version Banner -->
+      <div class="alert alert-info d-flex align-items-center mb-4" role="alert">
+        <i class="bi bi-info-circle me-2"></i>
+        <div>
+          <strong>SignatureAI</strong> <span id="settingsVersion">v2.5.0</span> -
+          <span id="settingsAuthMethod">OAuth2 Certificate Authentication</span>
+          <span class="badge bg-success ms-2" id="graphApiStatus">Graph API Enabled</span>
+        </div>
+      </div>
+
+      <div class="row g-4">
+        <!-- OAuth2 / Microsoft Graph API -->
+        <div class="col-md-6">
+          <div class="card border-primary">
+            <div class="card-header bg-primary text-white"><i class="bi bi-shield-lock me-2"></i>OAuth2 Authentication (Primary)</div>
+            <div class="card-body" id="oauth2Settings">Loading...</div>
+          </div>
+        </div>
+
+        <!-- Exchange Connection -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-microsoft me-2"></i>Exchange Online Connection</div>
+            <div class="card-body" id="exchangeSettings">Loading...</div>
+          </div>
+        </div>
+
+        <!-- Signature Features -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-pen me-2"></i>Signature Features</div>
+            <div class="card-body" id="featuresSettings">
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" checked disabled>
+                <label class="form-check-label">Anti-stacking (prevents duplicate signatures)</label>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" checked disabled>
+                <label class="form-check-label">Smart placement (before quoted replies)</label>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="featureGraphApi" disabled>
+                <label class="form-check-label">Microsoft Graph API sending</label>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="featureFailover" disabled>
+                <label class="form-check-label">Automatic failover (emails continue if service down)</label>
+              </div>
+              <div class="mt-3">
+                <label class="form-label">Processed Header</label>
+                <input type="text" class="form-control form-control-sm" value="X-SignatureAI-Processed" readonly>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SMTP Relay (Fallback) -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-envelope me-2"></i>SMTP Relay (Fallback)</div>
+            <div class="card-body" id="smtpSettings">Loading...</div>
+          </div>
+        </div>
+
+        <!-- Email Authentication -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-patch-check me-2"></i>Email Authentication</div>
+            <div class="card-body">
+              <div class="mb-2"><strong>SPF:</strong> <span class="badge bg-success">Configured</span> <small class="text-muted">Includes 20.14.72.99</small></div>
+              <div class="mb-2"><strong>DKIM:</strong> <span class="badge bg-success">Active</span> <small class="text-muted">Selector: signatureai</small></div>
+              <div><strong>DMARC:</strong> <span class="badge bg-success">Pass</span> <small class="text-muted">Policy: quarantine</small></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SSL Certificate -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-lock me-2"></i>SSL Certificate (Web)</div>
+            <div class="card-body" id="certSettings">Loading...</div>
+          </div>
+        </div>
+
+        <!-- Services Status -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-server me-2"></i>Services Status</div>
+            <div class="card-body" id="servicesSettings">Loading...</div>
+          </div>
+        </div>
+
+        <!-- Mail Queue -->
+        <div class="col-md-6">
+          <div class="card">
+            <div class="card-header"><i class="bi bi-inbox me-2"></i>Mail Queue</div>
+            <div class="card-body">
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <span>Queued messages: <strong id="mailQueueCount">-</strong></span>
+                <button class="btn btn-sm btn-outline-primary" onclick="flushQueue()"><i class="bi bi-arrow-repeat"></i> Flush Queue</button>
+              </div>
+              <div class="d-flex justify-content-between align-items-center">
+                <span>Send test email:</span>
+                <button class="btn btn-sm btn-outline-secondary" onclick="sendTestEmail()"><i class="bi bi-send"></i> Send Test</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Modal -->
+  <div class="modal fade" id="userModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="userModalTitle">Add User</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">
+          <input type="hidden" id="userId">
+          <div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" id="userEmail" required></div>
+          <div class="mb-3"><label class="form-label">Display Name</label><input type="text" class="form-control" id="userDisplayName" required></div>
+          <div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" id="userTitle"></div>
+          <div class="mb-3"><label class="form-label">Department</label><input type="text" class="form-control" id="userDepartment"></div>
+          <div class="mb-3"><label class="form-label">Phone</label><input type="text" class="form-control" id="userPhone"></div>
+          <div class="mb-3"><label class="form-label">Assigned Template</label><select class="form-select" id="userTemplate"><option value="">-- None --</option></select></div>
+          <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="userEnabled" checked><label class="form-check-label" for="userEnabled">Signature Enabled</label></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" onclick="saveUser()">Save</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Template Modal - Visual Designer -->
+  <div class="modal fade" id="templateModal" tabindex="-1">
+    <div class="modal-dialog" style="max-width: 95%; width: 1400px;">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="templateModalTitle">New Template</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="templateId">
+
+          <!-- Template Name -->
+          <div class="mb-3">
+            <label class="form-label fw-bold">Template Name</label>
+            <input type="text" class="form-control" id="templateName" placeholder="e.g., Agent Signature, Staff Signature" required>
+          </div>
+
+          <!-- Tabs: Visual / HTML -->
+          <ul class="nav nav-tabs" id="designerTabs">
+            <li class="nav-item">
+              <a class="nav-link active" data-bs-toggle="tab" href="#visualTab"><i class="bi bi-palette"></i> Visual Designer</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link" data-bs-toggle="tab" href="#htmlTab"><i class="bi bi-code-slash"></i> HTML Code</a>
+            </li>
+          </ul>
+
+          <div class="tab-content tab-content-designer">
+            <!-- Visual Designer Tab -->
+            <div class="tab-pane fade show active" id="visualTab">
+              <div class="designer-container">
+
+                <!-- Left Panel: Elements -->
+                <div class="designer-panel">
+                  <h6><i class="bi bi-layers"></i> Elements</h6>
+                  <div class="element-toolbar">
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('firstName')" title="First Name"><i class="bi bi-person"></i> First</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('lastName')" title="Last Name"><i class="bi bi-person-fill"></i> Last</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('title')" title="Job Title"><i class="bi bi-briefcase"></i> Title</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('phone')" title="Phone"><i class="bi bi-telephone"></i> Phone</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('email')" title="Email"><i class="bi bi-envelope"></i> Email</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('website')" title="Website"><i class="bi bi-globe"></i> Web</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('company')" title="Company"><i class="bi bi-building"></i> Company</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('address')" title="Address"><i class="bi bi-geo-alt"></i> Address</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('dre')" title="DRE License"><i class="bi bi-card-text"></i> DRE</button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="addDesignElement('qrcode')" title="QR Code"><i class="bi bi-qr-code"></i> QR</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="addDesignElement('text')" title="Custom Text"><i class="bi bi-fonts"></i> Text</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="addDesignElement('divider')" title="Divider Line"><i class="bi bi-dash-lg"></i> Line</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="addDesignElement('image')" title="Image/Logo"><i class="bi bi-image"></i> Image</button>
+                  </div>
+
+                  <h6 style="margin-top: 15px;"><i class="bi bi-list-ul"></i> Element List</h6>
+                  <div class="element-list" id="designElementList">
+                    <p class="text-muted small">Add elements using buttons above</p>
+                  </div>
+
+                  <button class="btn btn-outline-danger btn-sm w-100 mt-2" onclick="clearAllElements()"><i class="bi bi-trash"></i> Clear All</button>
+                </div>
+
+                <!-- Center: Preview -->
+                <div class="designer-panel">
+                  <h6><i class="bi bi-eye"></i> Live Preview</h6>
+                  <div class="preview-canvas" id="designPreviewCanvas">
+                    <p class="text-muted">Add elements to see preview</p>
+                  </div>
+                  <div class="d-flex gap-2 mt-2">
+                    <button class="btn btn-primary btn-sm flex-grow-1" onclick="renderDesignPreview()"><i class="bi bi-arrow-clockwise"></i> Refresh Preview</button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="downloadDesignPng()"><i class="bi bi-download"></i> PNG</button>
+                  </div>
+                  <div class="mt-3 p-2" style="background:#e8f4f3; border-radius:6px; border:1px solid var(--primary);">
+                    <label class="form-label small mb-1 fw-bold"><i class="bi bi-person-check"></i> Preview with Real User</label>
+                    <div class="input-group input-group-sm">
+                      <input type="email" class="form-control" id="previewUserEmail" placeholder="user@domain.com">
+                      <button class="btn btn-primary" onclick="previewWithUser()"><i class="bi bi-search"></i> Load</button>
+                    </div>
+                    <div id="previewUserStatus" class="small mt-1"></div>
+                  </div>
+                  <button class="btn btn-outline-secondary btn-sm w-100 mt-2" onclick="showEmailPreview()"><i class="bi bi-envelope-open"></i> Preview in Email</button>
+                </div>
+
+                <!-- Right Panel: Properties -->
+                <div class="designer-panel">
+                  <h6><i class="bi bi-sliders"></i> Element Properties</h6>
+                  <div id="elementPropsPanel">
+                    <p class="text-muted small">Select an element to edit properties</p>
+                  </div>
+
+                  <div class="design-settings">
+                    <h6 style="margin-top: 0;"><i class="bi bi-gear"></i> Design Settings</h6>
+                    <div class="props-group">
+                      <label>Background Color</label>
+                      <div class="props-row">
+                        <input type="color" id="designBgColor" value="#ffffff" onchange="document.getElementById('designBgHex').value=this.value">
+                        <input type="text" class="form-control form-control-sm" id="designBgHex" value="#ffffff" placeholder="#ffffff" onchange="document.getElementById('designBgColor').value=this.value">
+                      </div>
+                    </div>
+                    <div class="props-group">
+                      <label>Signature Width (px)</label>
+                      <input type="number" class="form-control form-control-sm" id="designWidth" value="450" min="200" max="800">
+                    </div>
+                    <div class="props-group checkbox-inline">
+                      <input type="checkbox" id="designIncludeQR" checked>
+                      <label for="designIncludeQR" style="margin: 0;">Include QR Code (vCard)</label>
+                    </div>
+                    <div class="props-group checkbox-inline">
+                      <input type="checkbox" id="designHybridMode" checked>
+                      <label for="designHybridMode" style="margin: 0;">Hybrid Mode (image + clickable links)</label>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- HTML Code Tab -->
+            <div class="tab-pane fade" id="htmlTab">
+              <div class="row">
+                <div class="col-md-6">
+                  <label class="form-label">HTML Template</label>
+                  <textarea class="form-control font-monospace" id="templateHtml" rows="18" oninput="updateHtmlPreview()" style="font-size: 0.85rem;"></textarea>
+                  <small class="text-muted">Placeholders: {{firstName}}, {{lastName}}, {{displayName}}, {{jobTitle}}, {{phone}}, {{email}}, {{website}}, {{company}}, {{dre}}, {{qrcode}}</small>
+                </div>
+                <div class="col-md-6">
+                  <label class="form-label">Preview</label>
+                  <div class="signature-preview" id="templatePreview" style="min-height: 450px;"><p class="text-muted">Enter HTML to see preview...</p></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" onclick="syncDesignToHtml()"><i class="bi bi-arrow-right"></i> Design → HTML</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="saveTemplate()"><i class="bi bi-check-lg"></i> Save Template</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Email Preview Modal -->
+  <div class="modal fade" id="emailPreviewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-content">
+        <div class="modal-header" style="background: #f3f3f3; border-bottom: 1px solid #ddd;">
+          <h5 class="modal-title"><i class="bi bi-envelope-open"></i> Email Preview</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-0">
+          <!-- Email Client Mockup -->
+          <div style="background: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+            <!-- Email Header -->
+            <div style="padding: 15px 20px; border-bottom: 1px solid #e0e0e0; background: #fafafa;">
+              <div style="display: flex; align-items: center; margin-bottom: 10px;">
+                <div style="width: 40px; height: 40px; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; margin-right: 12px;" id="emailAvatarPreview">Z</div>
+                <div>
+                  <div style="font-weight: 600; font-size: 14px;" id="emailFromName">Zach Woods</div>
+                  <div style="font-size: 12px; color: #666;" id="emailFromAddress">&lt;zach@zachwoods.com&gt;</div>
+                </div>
+              </div>
+              <div style="font-size: 13px; color: #444;">
+                <div><strong>To:</strong> <span style="color: #666;">John Smith &lt;john.smith@example.com&gt;</span></div>
+                <div><strong>Subject:</strong> <span style="font-weight: 500;">Re: Property Inquiry - 123 Ocean View Drive</span></div>
+              </div>
+            </div>
+            <!-- Email Body -->
+            <div style="padding: 20px; min-height: 200px;">
+              <p style="margin: 0 0 15px; color: #333; font-size: 14px; line-height: 1.6;">Hi John,</p>
+              <p style="margin: 0 0 15px; color: #333; font-size: 14px; line-height: 1.6;">Thank you for your interest in the property at 123 Ocean View Drive. I'd be happy to schedule a showing at your earliest convenience.</p>
+              <p style="margin: 0 0 15px; color: #333; font-size: 14px; line-height: 1.6;">The property features 4 bedrooms, 3 bathrooms, and stunning ocean views from the master suite. It was recently renovated and is move-in ready.</p>
+              <p style="margin: 0 0 25px; color: #333; font-size: 14px; line-height: 1.6;">Please let me know what times work best for you, and I'll arrange the showing.</p>
+              <p style="margin: 0 0 20px; color: #333; font-size: 14px; line-height: 1.6;">Best regards,</p>
+              <!-- Signature will be injected here -->
+              <div id="emailSignaturePreview" style="margin-top: 10px; padding-top: 15px; border-top: 1px solid #eee;">
+                <!-- Signature content -->
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    let currentUser = null, users = [], templates = [];
+    // Initialize Bootstrap tooltips
+    var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+    tooltipTriggerList.map(function (el) { return new bootstrap.Tooltip(el); });
+
+
+    document.querySelectorAll("[data-page]").forEach(link => {
+      link.addEventListener("click", e => { e.preventDefault(); showPage(e.currentTarget.dataset.page); });
+    });
+
+    function showPage(page) {
+      document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+      document.getElementById("page-" + page).classList.add("active");
+      document.querySelectorAll(".nav-link").forEach(l => l.classList.remove("active"));
+      document.querySelector(`[data-page="${page}"]`).classList.add("active");
+      document.getElementById("pageTitle").textContent = page === "groups" ? "Azure Groups" : page.charAt(0).toUpperCase() + page.slice(1);
+      if (page === "users") loadUsers();
+      if (page === "templates") loadTemplates();
+      if (page === "logs") { loadLogs(); startLogsAutoRefresh(); } else { stopLogsAutoRefresh(); }
+      if (page === "dashboard") loadDashboard();
+      if (page === "settings") loadSettings();
+      if (page === "groups") loadGroups();
+    }
+
+    async function loadCurrentUser() {
+      try {
+        const res = await fetch("/api/me");
+        currentUser = await res.json();
+        document.getElementById("userName").textContent = currentUser.name || currentUser.email;
+      } catch(e) { console.error(e); }
+    }
+
+    async function loadDashboard() {
+      try {
+        const [statsRes, settingsRes, logsRes] = await Promise.all([
+          fetch("/api/stats"),
+          fetch("/api/settings"),
+          fetch("/api/logs?limit=10")
+        ]);
+        const stats = await statsRes.json();
+        const settings = await settingsRes.json();
+        const logs = await logsRes.json();
+
+        document.getElementById("statUsers").textContent = stats.users?.active || 0;
+        document.getElementById("statTemplates").textContent = stats.templates?.active || 0;
+        document.getElementById("statProcessed").textContent = stats.processed_today || 0;
+        document.getElementById("statSignatures").textContent = stats.signatures_added_today || 0;
+
+        // Render services
+        const services = settings.services || {};
+        document.getElementById("servicesList").innerHTML = Object.entries(services).map(([name, online]) =>
+          `<div class="d-flex justify-content-between mb-2"><span>${name}</span><span class="badge ${online ? "bg-success" : "bg-danger"}">${online ? "Online" : "Offline"}</span></div>`
+        ).join("");
+
+        // Render recent activity
+        const logsData = logs.data || [];
+        if (logsData.length === 0) {
+          document.getElementById("recentActivity").innerHTML = '<div class="p-4 text-center text-muted">No recent activity</div>';
+        } else {
+          document.getElementById("recentActivity").innerHTML = logsData.map(l => `<div class="log-entry">
+            <span class="text-muted me-2">${new Date(l.timestamp).toLocaleString()}</span>
+            <span class="${l.action==='signature_added'?'log-success':l.action==='error'?'log-error':'log-skip'}">
+              ${l.action==='signature_added'?'\u2713':l.action==='error'?'\u2717':'\u25cb'}
+            </span>
+            <strong>${l.sender_email || 'Unknown'}</strong> \u2192 ${l.recipient_email || 'Unknown'}
+            <small class="text-muted">(${l.action})</small>
+          </div>`).join("");
+        }
+      } catch(e) { console.error(e); }
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await fetch("/api/settings");
+        const settings = await res.json();
+
+        // Version and auth method banner
+        document.getElementById("settingsVersion").textContent = "v" + (settings.version || "2.5.0");
+        const oauth2 = settings.oauth2 || {};
+        document.getElementById("settingsAuthMethod").textContent = oauth2.method || "OAuth2 Certificate Authentication";
+        const graphStatus = document.getElementById("graphApiStatus");
+        if (oauth2.graphApiStatus === "enabled" || settings.features?.graphApi) {
+          graphStatus.textContent = "Graph API Enabled";
+          graphStatus.className = "badge bg-success ms-2";
+        } else {
+          graphStatus.textContent = "SMTP Relay Mode";
+          graphStatus.className = "badge bg-warning ms-2";
+        }
+
+        // OAuth2 Settings
+        document.getElementById("oauth2Settings").innerHTML = `
+          <div class="mb-2"><strong>Method:</strong> <span class="badge bg-primary">${oauth2.method || 'Certificate'}</span></div>
+          <div class="mb-2"><strong>Tenant ID:</strong> <code class="small">${oauth2.tenantId || 'N/A'}</code></div>
+          <div class="mb-2"><strong>Client ID:</strong> <code class="small">${oauth2.clientId || 'N/A'}</code></div>
+          <div class="mb-2"><strong>Certificate:</strong> ${oauth2.configured ? '<span class="badge bg-success">Configured</span>' : '<span class="badge bg-danger">Not Found</span>'}</div>
+          <div class="mb-2"><strong>Cert Expiry:</strong> ${oauth2.certExpiry ? new Date(oauth2.certExpiry).toLocaleDateString() : 'N/A'} ${oauth2.certExpiry ? (() => { const years = Math.floor((new Date(oauth2.certExpiry) - Date.now()) / (365*24*60*60*1000)); return years > 0 ? `<span class="badge bg-success">Valid ${years} year${years > 1 ? 's' : ''}</span>` : '<span class="badge bg-danger">Expired</span>'; })() : ''}</div>
+          <div class="mb-2"><strong>Thumbprint:</strong> <code class="small">${oauth2.certThumbprint ? oauth2.certThumbprint.substring(0,20) + '...' : 'N/A'}</code></div>
+          <div class="mb-2"><strong>Graph API:</strong> <span class="badge ${oauth2.graphApiStatus === 'enabled' ? 'bg-success' : 'bg-warning'}">${oauth2.graphApiStatus || 'Unknown'}</span></div>
+        `;
+
+        // Exchange settings
+        const exchange = settings.exchange || {};
+        document.getElementById("exchangeSettings").innerHTML = `
+          <div class="mb-2"><strong>Organization:</strong> surterreproperties.com</div>
+          <div class="mb-2"><strong>Status:</strong> <span class="badge bg-success">Connected</span></div>
+          <div class="mb-2"><strong>Transport Rule:</strong> ${exchange.transportRule || 'Route to SignatureAI'}</div>
+          <div class="mb-2"><strong>Inbound Connector:</strong> ${exchange.inboundConnector || 'SignatureAI Inbound'}</div>
+          <div class="mb-2"><strong>Server IP:</strong> <code>${exchange.serverIP || '20.14.72.99'}</code></div>
+        `;
+
+        // SMTP Settings (fallback)
+        const smtp = settings.smtp || {};
+        document.getElementById("smtpSettings").innerHTML = `
+          <div class="mb-2"><strong>Relay Host:</strong> <code>${smtp.relayHost || 'smtp.office365.com:587'}</code></div>
+          <div class="mb-2"><strong>Inbound Port:</strong> ${smtp.inboundPort || 25}</div>
+          <div class="mb-2"><strong>Filter Port:</strong> ${smtp.filterPort || 10025}</div>
+          <div class="mb-2"><strong>Reinjection Port:</strong> ${smtp.reinjectionPort || 10026}</div>
+          <div class="mb-2"><strong>Method:</strong> <span class="badge bg-success">${smtp.relayMethod || "Postfix Relay"}</span></div>
+        `;
+
+        // Features
+        const features = settings.features || {};
+        document.getElementById("featureGraphApi").checked = features.graphApi || false;
+        document.getElementById("featureFailover").checked = features.failover || false;
+
+        // SSL Certificate
+        const cert = settings.sslCertificate || settings.certificate || {};
+        document.getElementById("certSettings").innerHTML = `
+          <div class="mb-2"><strong>Domain:</strong> ${cert.domain || 'signatures.surterreproperties.com'}</div>
+          <div class="mb-2"><strong>Expiry:</strong> ${cert.expiry ? new Date(cert.expiry).toLocaleDateString() : 'N/A'}</div>
+          <div class="mb-2"><strong>Auto-renewal:</strong> <span class="badge ${cert.autoRenewal !== false ? 'bg-success' : 'bg-warning'}">${cert.autoRenewal !== false ? 'Let\'s Encrypt' : 'Manual'}</span></div>
+        `;
+
+        // Services
+        const services = settings.services || {};
+        document.getElementById("servicesSettings").innerHTML = Object.entries(services).map(([name, online]) =>
+          `<div class="d-flex justify-content-between align-items-center mb-2">
+            <span><span class="service-status ${online ? 'service-online' : 'service-offline'}"></span>${name}</span>
+            <button class="btn btn-sm btn-outline-secondary" onclick="restartService('${name}')" title="Restart ${name}"><i class="bi bi-arrow-clockwise"></i></button>
+          </div>`
+        ).join("");
+
+        // Mail queue
+        document.getElementById("mailQueueCount").textContent = settings.mailQueue || 0;
+      } catch(e) { console.error(e); }
+    }
+
+    async function restartService(name) {
+      if (!confirm(`Restart ${name}?`)) return;
+      try {
+        const res = await fetch(`/api/settings/service/${name}/restart`, { method: "POST" });
+        if (res.ok) { alert(`${name} restarted`); loadSettings(); }
+        else alert("Error restarting service");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    async function flushQueue() {
+      try {
+        const res = await fetch("/api/settings/mail/flush", { method: "POST" });
+        if (res.ok) { alert("Queue flushed"); loadSettings(); }
+        else alert("Error flushing queue");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    async function sendTestEmail() {
+      const email = prompt("Enter recipient email address:");
+      if (!email) return;
+      try {
+        const res = await fetch("/api/settings/test-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ to: email })
+        });
+        if (res.ok) alert(`Test email sent to ${email}`);
+        else alert("Error sending test email");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    // Groups Management
+    async function loadGroups() {
+      try {
+        // Load agents group members
+        loadGroupMembers('agents');
+        // Load staff group members
+        loadGroupMembers('staff');
+      } catch(e) { console.error("Error loading groups:", e); }
+    }
+
+    async function loadGroupMembers(groupKey) {
+      const listId = groupKey + 'MembersList';
+      const countId = groupKey + 'Count';
+
+      try {
+        document.getElementById(listId).innerHTML = '<tr><td colspan="3" class="text-center"><div class="spinner-border spinner-border-sm"></div> Loading...</td></tr>';
+
+        const res = await fetch(`/api/groups/${groupKey}/members`);
+        const data = await res.json();
+
+        if (data.error) {
+          document.getElementById(listId).innerHTML = `<tr><td colspan="3" class="text-center text-danger">${data.error}</td></tr>`;
+          return;
+        }
+
+        const members = data.members || [];
+        document.getElementById(countId).textContent = members.length + ' members';
+
+        if (members.length === 0) {
+          document.getElementById(listId).innerHTML = '<tr><td colspan="3" class="text-center text-muted">No members</td></tr>';
+          return;
+        }
+
+        document.getElementById(listId).innerHTML = members.map(m => `
+          <tr>
+            <td><strong>${m.displayName || 'N/A'}</strong></td>
+            <td><small>${m.email || 'N/A'}</small></td>
+            <td><small class="text-muted">${m.title || ''}</small></td>
+          </tr>
+        `).join('');
+      } catch(e) {
+        document.getElementById(listId).innerHTML = `<tr><td colspan="3" class="text-center text-danger">Error: ${e.message}</td></tr>`;
+      }
+    }
+
+
+    async function loadUsers() {
+      try {
+        const [usersRes, templatesRes] = await Promise.all([fetch("/api/users"), fetch("/api/templates")]);
+        users = await usersRes.json();
+        const templatesData = await templatesRes.json();
+        templates = templatesData.data || templatesData;
+        renderUsers();
+        document.getElementById("userTemplate").innerHTML = '<option value="">-- None --</option>' + templates.map(t => `<option value="${t.id}">${t.name}</option>`).join("");
+      } catch(e) { console.error(e); }
+    }
+
+    function renderUsers() {
+      const tbody = document.getElementById("usersTable");
+      if (!users.length) { tbody.innerHTML = '<tr><td colspan="6" class="text-center p-4">No users. Add one!</td></tr>'; return; }
+      tbody.innerHTML = users.map(u => `<tr>
+        <td><div class="d-flex align-items-center gap-2"><div class="user-avatar">${(u.display_name||u.email).charAt(0).toUpperCase()}</div><div><div class="fw-medium">${u.display_name||"N/A"}</div><small class="text-muted">${u.email}</small></div></div></td>
+        <td>${u.title||"-"}</td><td>${u.department||"-"}</td><td>${u.template_name||'<span class="text-muted">None</span>'}</td>
+        <td><span class="badge ${u.signature_enabled?"bg-success":"bg-secondary"}">${u.signature_enabled?"Active":"Disabled"}</span></td>
+        <td><button class="btn btn-sm btn-outline-primary" onclick="editUser('${u.id}')"><i class="bi bi-pencil"></i></button>
+        <button class="btn btn-sm btn-outline-danger" onclick="deleteUser('${u.id}')"><i class="bi bi-trash"></i></button></td>
+      </tr>`).join("");
+    }
+
+    function filterUsers() {
+      const s = document.getElementById("userSearch").value.toLowerCase();
+      const f = users.filter(u => (u.display_name||"").toLowerCase().includes(s) || u.email.toLowerCase().includes(s));
+      document.getElementById("usersTable").innerHTML = f.map(u => `<tr>
+        <td><div class="d-flex align-items-center gap-2"><div class="user-avatar">${(u.display_name||u.email).charAt(0).toUpperCase()}</div><div><div class="fw-medium">${u.display_name||"N/A"}</div><small class="text-muted">${u.email}</small></div></div></td>
+        <td>${u.title||"-"}</td><td>${u.department||"-"}</td><td>${u.template_name||'<span class="text-muted">None</span>'}</td>
+        <td><span class="badge ${u.signature_enabled?"bg-success":"bg-secondary"}">${u.signature_enabled?"Active":"Disabled"}</span></td>
+        <td><button class="btn btn-sm btn-outline-primary" onclick="editUser('${u.id}')"><i class="bi bi-pencil"></i></button>
+        <button class="btn btn-sm btn-outline-danger" onclick="deleteUser('${u.id}')"><i class="bi bi-trash"></i></button></td>
+      </tr>`).join("");
+    }
+
+    function showAddUserModal() {
+      document.getElementById("userModalTitle").textContent = "Add User";
+      document.getElementById("userId").value = "";
+      document.getElementById("userEmail").value = "";
+      document.getElementById("userDisplayName").value = "";
+      document.getElementById("userTitle").value = "";
+      document.getElementById("userDepartment").value = "";
+      document.getElementById("userPhone").value = "";
+      document.getElementById("userTemplate").value = "";
+      document.getElementById("userEnabled").checked = true;
+      new bootstrap.Modal(document.getElementById("userModal")).show();
+    }
+
+    function editUser(id) {
+      const u = users.find(x => x.id == id); if(!u) return;
+      document.getElementById("userModalTitle").textContent = "Edit User";
+      document.getElementById("userId").value = u.id;
+      document.getElementById("userEmail").value = u.email;
+      document.getElementById("userDisplayName").value = u.display_name || "";
+      document.getElementById("userTitle").value = u.title || "";
+      document.getElementById("userDepartment").value = u.department || "";
+      document.getElementById("userPhone").value = u.phone || "";
+      document.getElementById("userTemplate").value = u.assigned_template || "";
+      document.getElementById("userEnabled").checked = u.signature_enabled;
+      new bootstrap.Modal(document.getElementById("userModal")).show();
+    }
+
+    async function saveUser() {
+      const id = document.getElementById("userId").value;
+      const data = {
+        email: document.getElementById("userEmail").value,
+        display_name: document.getElementById("userDisplayName").value,
+        title: document.getElementById("userTitle").value,
+        department: document.getElementById("userDepartment").value,
+        phone: document.getElementById("userPhone").value,
+        assigned_template: document.getElementById("userTemplate").value || null,
+        signature_enabled: document.getElementById("userEnabled").checked
+      };
+      try {
+        const res = await fetch(id ? `/api/users/${id}` : "/api/users", { method: id ? "PUT" : "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data) });
+        if (res.ok) { bootstrap.Modal.getInstance(document.getElementById("userModal")).hide(); loadUsers(); }
+        else alert("Error saving user");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    async function deleteUser(id) {
+      if (!confirm("Delete this user?")) return;
+      try {
+        const res = await fetch(`/api/users/${id}`, { method: "DELETE" });
+        if (res.ok) loadUsers();
+        else alert("Error deleting user");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    function syncAzureUsers() { alert("Azure AD sync - configure group mapping in Azure portal"); }
+
+    async function loadTemplates() {
+      try {
+        const res = await fetch("/api/templates");
+        const data = await res.json();
+        templates = data.data || data;
+        const grid = document.getElementById("templatesGrid");
+        if (!templates.length) { grid.innerHTML = '<div class="col-12 text-center p-4">No templates. Create one!</div>'; return; }
+        grid.innerHTML = templates.map(t => `<div class="col-md-4"><div class="template-card">
+          <div class="d-flex justify-content-between mb-2"><h5 class="mb-0">${t.name}</h5>
+          <div><button class="btn btn-sm btn-outline-primary me-1" onclick="editTemplate('${t.id}')"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-sm btn-outline-danger" onclick="deleteTemplate('${t.id}')"><i class="bi bi-trash"></i></button></div></div>
+          <div class="signature-preview" style="max-height:150px;overflow:hidden;font-size:0.8rem;">${t.html_template||'<p class="text-muted">No preview</p>'}</div>
+          <div class="mt-2 text-muted small">Status: <span class="badge ${t.status==='active'?'bg-success':'bg-secondary'}">${t.status||'draft'}</span></div>
+        </div></div>`).join("");
+      } catch(e) { console.error(e); }
+    }
+
+    // ========== VISUAL DESIGNER ==========
+    let designElements = [];
+    let selectedElementId = null;
+    let availableFonts = [
+      { name: 'Arial', value: 'Arial, sans-serif' },
+      { name: 'Georgia', value: 'Georgia, serif' },
+      { name: '── Script Fonts ──', value: '', disabled: true },
+      { name: 'Great Vibes', value: "'Great Vibes', cursive" },
+      { name: 'Alex Brush', value: "'Alex Brush', cursive" },
+      { name: 'Lovely Stories', value: "'Lovely Stories', cursive" },
+      { name: 'Dancing Script', value: "'Dancing Script', cursive" },
+      { name: '── Hangoe ──', value: '', disabled: true },
+      { name: 'Hangoe', value: "'Hangoe', serif" },
+      { name: 'Hangoe Italic', value: "'Hangoe Italic', serif" },
+      { name: 'Hangoe Condensed', value: "'Hangoe Condensed', serif" },
+      { name: 'Hangoe Text', value: "'Hangoe Text', serif" },
+      { name: '── Lato ──', value: '', disabled: true },
+      { name: 'Lato', value: "'Lato', sans-serif" },
+      { name: 'Lato Light', value: "'Lato Light', sans-serif" },
+      { name: 'Lato Bold', value: "'Lato Bold', sans-serif" },
+      { name: 'Lato Black', value: "'Lato Black', sans-serif" },
+      { name: 'Lato Thin', value: "'Lato Thin', sans-serif" },
+      { name: '── Ravensara ──', value: '', disabled: true },
+      { name: 'Ravensara', value: "'Ravensara', serif" },
+      { name: 'Ravensara Light', value: "'Ravensara Light', serif" },
+      { name: 'Ravensara Bold', value: "'Ravensara Bold', serif" },
+      { name: 'Ravensara Sans', value: "'Ravensara Sans', sans-serif" },
+      { name: 'Ravensara Sans Light', value: "'Ravensara Sans Light', sans-serif" },
+      { name: 'Ravensara Sans Bold', value: "'Ravensara Sans Bold', sans-serif" },
+    ];
+
+    let nextY = 20; // Track Y position for new elements
+
+    const elementDefaults = {
+      firstName: { text: '{{firstName}}', fontSize: 28, color: '#1a1a2e', font: "'Hangoe Italic', serif", bold: false, italic: false, x: 20, y: 20 },
+      lastName: { text: '{{lastName}}', fontSize: 28, color: '#1a1a2e', font: "'Ravensara Sans Bold', sans-serif", bold: false, italic: false, x: 120, y: 20 },
+      name: { text: '{{displayName}}', fontSize: 28, color: '#1a1a2e', font: "'Ravensara', serif", bold: false, italic: true, x: 20, y: 20 },
+      title: { text: '{{jobTitle}}', fontSize: 14, color: '#e56f08', font: "'Lato', sans-serif", bold: false, italic: false, x: 20, y: 55 },
+      phone: { text: '{{phone}}', fontSize: 13, color: '#333333', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 85 },
+      email: { text: '{{email}}', fontSize: 13, color: '#333333', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 105 },
+      website: { text: '{{website}}', fontSize: 13, color: '#3d6964', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 125 },
+      company: { text: 'SURTERRE PROPERTIES', fontSize: 12, color: '#1a1a2e', font: "'Ravensara sans bold', sans-serif", bold: true, italic: false, x: 20, y: 155 },
+      address: { text: '450 Newport Center Drive, Suite 250\nNewport Beach, CA 92660', fontSize: 11, color: '#666666', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 175 },
+      dre: { text: 'DRE#{{dre}}', fontSize: 11, color: '#888888', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 210 },
+      qrcode: { text: '{{qrcode}}', fontSize: 12, color: '#333333', font: 'Arial, sans-serif', bold: false, italic: false, x: 300, y: 20 },
+      text: { text: 'Custom text here', fontSize: 12, color: '#333333', font: 'Arial, sans-serif', bold: false, italic: false, x: 20, y: 20 },
+      divider: { text: '', fontSize: 1, color: '#dddddd', font: 'Arial', bold: false, italic: false, x: 20, y: 150, width: 200 },
+      image: { text: '{{logo}}', fontSize: 12, color: '#333333', font: 'Arial', bold: false, italic: false, imageUrl: '', x: 20, y: 20 }
+    };
+
+    function showTemplateModal() {
+      document.getElementById("templateModalTitle").textContent = "New Template";
+      document.getElementById("templateId").value = "";
+      document.getElementById("templateName").value = "";
+      document.getElementById("templateHtml").value = "";
+      document.getElementById("templatePreview").innerHTML = '<p class="text-muted">Enter HTML...</p>';
+      designElements = [];
+      selectedElementId = null;
+      renderElementList();
+      renderPropsPanel();
+      renderDesignPreview();
+      new bootstrap.Modal(document.getElementById("templateModal")).show();
+    }
+
+    function editTemplate(id) {
+      const t = templates.find(x => x.id == id); if(!t) return;
+      document.getElementById("templateModalTitle").textContent = "Edit Template";
+      document.getElementById("templateId").value = t.id;
+      document.getElementById("templateName").value = t.name;
+      document.getElementById("templateHtml").value = t.html_template || "";
+      // Try to parse existing design elements from template settings
+      if (t.design_settings) {
+        try {
+          const settings = typeof t.design_settings === 'string' ? JSON.parse(t.design_settings) : t.design_settings;
+          designElements = settings.elements || [];
+          currentTemplateDefaults = settings.defaults || {};
+        } catch(e) { designElements = []; currentTemplateDefaults = {}; }
+      } else {
+        designElements = [];
+      }
+      selectedElementId = null;
+      renderElementList();
+      renderPropsPanel();
+      updateHtmlPreview();
+      new bootstrap.Modal(document.getElementById("templateModal")).show();
+      // Render design preview after modal is shown
+      setTimeout(() => {
+        // Re-apply settings after modal DOM is ready
+        if (t.design_settings) {
+          try {
+            const settings = typeof t.design_settings === 'string' ? JSON.parse(t.design_settings) : t.design_settings;
+            if (settings.width) document.getElementById('designWidth').value = settings.width;
+            if (settings.background) {
+              document.getElementById('designBgColor').value = settings.background;
+              document.getElementById('designBgHex').value = settings.background;
+            }
+          } catch(e) {}
+        }
+        renderDesignPreview();
+        // Auto-generate HTML from design elements
+        if (designElements.length > 0) {
+          const html = buildDesignHtml();
+          document.getElementById('templateHtml').value = html;
+          updateHtmlPreview();
+        }
+      }, 100);
+    }
+
+    function addDesignElement(type) {
+      const defaults = elementDefaults[type] || elementDefaults.text;
+      // Calculate next Y position based on existing elements
+      let newY = 20;
+      if (designElements.length > 0) {
+        const lastEl = designElements[designElements.length - 1];
+        newY = (lastEl.y || 0) + 30;
+      }
+      const element = {
+        id: Date.now(),
+        type: type,
+        text: defaults.text,
+        fontSize: defaults.fontSize,
+        color: defaults.color,
+        font: defaults.font,
+        bold: defaults.bold,
+        italic: defaults.italic,
+        imageUrl: defaults.imageUrl || '',
+        x: defaults.x || 20,
+        y: newY,
+        width: defaults.width || null
+      };
+      designElements.push(element);
+      selectedElementId = element.id;
+      renderElementList();
+      renderPropsPanel();
+      renderDesignPreview();
+    }
+
+    function selectElement(id) {
+      selectedElementId = id;
+      renderElementList();
+      renderPropsPanel();
+    }
+
+    function deleteElement(id) {
+      designElements = designElements.filter(e => e.id !== id);
+      if (selectedElementId === id) selectedElementId = null;
+      renderElementList();
+      renderPropsPanel();
+      renderDesignPreview();
+    }
+
+    function moveElement(id, direction) {
+      const idx = designElements.findIndex(e => e.id === id);
+      if (idx === -1) return;
+      const newIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (newIdx < 0 || newIdx >= designElements.length) return;
+      [designElements[idx], designElements[newIdx]] = [designElements[newIdx], designElements[idx]];
+      renderElementList();
+      renderDesignPreview();
+    }
+
+    function clearAllElements() {
+      if (!confirm('Clear all elements?')) return;
+      designElements = [];
+      selectedElementId = null;
+      renderElementList();
+      renderPropsPanel();
+      renderDesignPreview();
+    }
+
+    function renderElementList() {
+      const list = document.getElementById('designElementList');
+      if (designElements.length === 0) {
+        list.innerHTML = '<p class="text-muted small">Add elements using buttons above</p>';
+        return;
+      }
+      list.innerHTML = designElements.map((el, idx) => `
+        <div class="element-item ${selectedElementId === el.id ? 'selected' : ''}" onclick="selectElement(${el.id})">
+          <div class="d-flex justify-content-between align-items-start">
+            <div>
+              <div class="element-name">${el.text.substring(0, 25)}${el.text.length > 25 ? '...' : ''}</div>
+              <div class="element-type">${el.type}</div>
+            </div>
+            <div class="btn-group btn-group-sm">
+              <button class="btn btn-outline-secondary btn-sm py-0 px-1" onclick="event.stopPropagation(); moveElement(${el.id}, 'up')" ${idx === 0 ? 'disabled' : ''}><i class="bi bi-chevron-up"></i></button>
+              <button class="btn btn-outline-secondary btn-sm py-0 px-1" onclick="event.stopPropagation(); moveElement(${el.id}, 'down')" ${idx === designElements.length - 1 ? 'disabled' : ''}><i class="bi bi-chevron-down"></i></button>
+              <button class="btn btn-outline-danger btn-sm py-0 px-1" onclick="event.stopPropagation(); deleteElement(${el.id})"><i class="bi bi-x"></i></button>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderPropsPanel() {
+      const panel = document.getElementById('elementPropsPanel');
+      const el = designElements.find(e => e.id === selectedElementId);
+
+      if (!el) {
+        panel.innerHTML = '<p class="text-muted small">Select an element to edit properties</p>';
+        return;
+      }
+
+      const fontOptions = availableFonts.map(f =>
+        f.disabled
+          ? `<option disabled style="font-weight:bold;color:#666;">${f.name}</option>`
+          : `<option value="${f.value}" ${el.font === f.value ? 'selected' : ''} style="font-family:${f.value}">${f.name}</option>`
+      ).join('');
+
+      panel.innerHTML = `
+        <div class="props-group">
+          <label>Text / Placeholder</label>
+          <textarea class="form-control form-control-sm" id="propText" rows="2" oninput="updateElementProp('text', this.value)">${el.text}</textarea>
+        </div>
+        ${el.type === 'image' ? `
+        <div class="props-group">
+          <label>Image URL</label>
+          <input type="text" class="form-control form-control-sm" value="${el.imageUrl || ''}" oninput="updateElementProp('imageUrl', this.value)" placeholder="https://...">
+        </div>
+        ` : ''}
+        ${el.type === 'divider' ? `
+        <div class="props-group">
+          <label>Line Width (px)</label>
+          <input type="number" class="form-control form-control-sm" value="${el.width || 200}" min="20" max="500" oninput="updateElementProp('width', parseInt(this.value)); renderDesignPreview();">
+        </div>
+        <div class="props-group">
+          <label>Line Thickness (px)</label>
+          <input type="number" class="form-control form-control-sm" value="${el.height || 2}" min="1" max="10" oninput="updateElementProp('height', parseInt(this.value)); renderDesignPreview();">
+        </div>
+        ` : ''}
+        <div class="props-group">
+          <label>Position (drag element or enter values)</label>
+          <div class="props-row">
+            <div style="flex:1;">
+              <small class="text-muted">X</small>
+              <input type="number" class="form-control form-control-sm" id="propX" value="${el.x || 0}" min="0" oninput="updatePositionConstrained('x', this.value)">
+            </div>
+            <div style="flex:1;">
+              <small class="text-muted">Y</small>
+              <input type="number" class="form-control form-control-sm" id="propY" value="${el.y || 0}" min="0" oninput="updatePositionConstrained('y', this.value)">
+            </div>
+          </div>
+          <button class="btn btn-outline-secondary btn-sm w-100 mt-2" onclick="centerElement()"><i class="bi bi-align-center"></i> Center Horizontally</button>
+        </div>
+        <div class="props-group">
+          <label>Font Family</label>
+          <select class="form-control form-control-sm font-select" onchange="updateElementProp('font', this.value)">${fontOptions}</select>
+        </div>
+        <div class="props-group">
+          <label>Font Size (px)</label>
+          <input type="number" class="form-control form-control-sm" value="${el.fontSize}" min="8" max="72" oninput="updateElementProp('fontSize', parseInt(this.value))">
+        </div>
+        <div class="props-group">
+          <label>Color</label>
+          <div class="props-row">
+            <input type="color" value="${el.color}" oninput="updateElementProp('color', this.value); this.nextElementSibling.value=this.value">
+            <input type="text" class="form-control form-control-sm" value="${el.color}" oninput="updateElementProp('color', this.value); this.previousElementSibling.value=this.value">
+          </div>
+        </div>
+        <div class="props-group">
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="checkbox" id="propBold" ${el.bold ? 'checked' : ''} onchange="updateElementProp('bold', this.checked)">
+            <label class="form-check-label" for="propBold"><strong>Bold</strong></label>
+          </div>
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="checkbox" id="propItalic" ${el.italic ? 'checked' : ''} onchange="updateElementProp('italic', this.checked)">
+            <label class="form-check-label" for="propItalic"><em>Italic</em></label>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateElementProp(prop, value) {
+      const el = designElements.find(e => e.id === selectedElementId);
+      if (el) {
+        el[prop] = value;
+        renderElementList();
+        // Don't re-render preview for position changes (handled inline)
+        if (prop !== 'x' && prop !== 'y') {
+          renderDesignPreview();
+        }
+      }
+    }
+
+    function updatePositionConstrained(prop, value) {
+      const el = designElements.find(e => e.id === selectedElementId);
+      if (!el) return;
+
+      // Get actual canvas bounds from DOM
+      const dragCanvas = document.getElementById('dragCanvas');
+      const canvasWidth = dragCanvas ? dragCanvas.offsetWidth : 600;
+      const canvasHeight = dragCanvas ? dragCanvas.offsetHeight : 340;
+      let val = parseInt(value) || 0;
+
+      // Constrain to canvas bounds
+      if (prop === 'x') {
+        val = Math.max(0, Math.min(canvasWidth - 100, val));
+      } else if (prop === 'y') {
+        val = Math.max(0, Math.min(canvasHeight - 30, val));
+      }
+
+      el[prop] = val;
+      renderDesignPreview();
+    }
+
+    function centerElement() {
+      const el = designElements.find(e => e.id === selectedElementId);
+      if (!el) return;
+
+      const canvasWidth = parseInt(document.getElementById('designWidth').value) || 450;
+
+      // Estimate element width based on text length and font size
+      let elWidth = 150; // default
+      if (el.type === 'qrcode') {
+        elWidth = 80;
+      } else if (el.type === 'image') {
+        elWidth = 150;
+      } else {
+        // Rough estimate: chars * fontSize * 0.5
+        elWidth = (el.text || '').length * el.fontSize * 0.5;
+      }
+
+      el.x = Math.max(0, Math.round((canvasWidth - elWidth) / 2));
+      renderDesignPreview();
+      renderPropsPanel();
+    }
+
+    function buildDesignHtml() {
+      if (designElements.length === 0) return '';
+
+      let html = '<div style="font-family: Arial, sans-serif; padding: 10px;">\n';
+
+      for (const el of designElements) {
+        const style = `font-family: ${el.font}; font-size: ${el.fontSize}px; color: ${el.color}; ${el.bold ? 'font-weight: bold;' : ''} ${el.italic ? 'font-style: italic;' : ''} margin: 4px 0; line-height: 1.4;`;
+
+        if (el.type === 'divider') {
+          html += `  <div style="width: ${el.width || 200}px; height: ${el.height || 2}px; background: ${el.color}; margin: 10px 0;"></div>\n`;
+        } else if (el.type === 'qrcode') {
+          html += `  <div style="${style}">{{qrcode}}</div>\n`;
+        } else if (el.type === 'image') {
+          html += `  <img src="${el.imageUrl || '{{logo}}'}" alt="" style="max-width: 200px; margin: 5px 0;">\n`;
+        } else {
+          const text = el.text.replace(/\n/g, '<br>');
+          html += `  <div style="${style}">${text}</div>\n`;
+        }
+      }
+
+      html += '</div>';
+      return html;
+    }
+
+    // Preview user data (for real user preview)
+    let previewUserData = null;
+    let currentTemplateDefaults = {};
+
+    // Drag state variables
+    let isDragging = false;
+    let dragElement = null;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragElStartX = 0;
+    let dragElStartY = 0;
+
+    function renderDesignPreview() {
+      const canvas = document.getElementById('designPreviewCanvas');
+
+      if (designElements.length === 0) {
+        canvas.innerHTML = '<p class="text-muted">Add elements to see preview</p>';
+        canvas.classList.remove('preview-canvas-drag');
+        return;
+      }
+
+      const bgColor = document.getElementById('designBgHex').value;
+      const width = parseInt(document.getElementById('designWidth').value) || 450;
+
+      // Build preview with absolute positioning for drag-and-drop
+      let elementsHtml = '';
+      for (const el of designElements) {
+        const isSelected = el.id === selectedElementId;
+        const style = `
+          position: absolute;
+          left: ${el.x || 0}px;
+          top: ${el.y || 0}px;
+          font-family: ${el.font};
+          font-size: ${el.fontSize}px;
+          color: ${el.color};
+          ${el.bold ? 'font-weight: bold;' : ''}
+          ${el.italic ? 'font-style: italic;' : ''}
+          line-height: 1.4;
+          cursor: move;
+          padding: 4px 8px;
+          border: 2px solid ${isSelected ? 'var(--primary)' : 'transparent'};
+          border-radius: 4px;
+          background: ${isSelected ? 'rgba(61, 105, 100, 0.05)' : 'transparent'};
+          white-space: nowrap;
+        `;
+
+        // Use previewUserData if available, otherwise use sample data
+        const u = previewUserData || {
+          firstName: 'Zach',
+          lastName: 'Woods',
+          displayName: 'Zach Woods',
+          jobTitle: 'Real Estate Advisor',
+          phone: '714.727.8170',
+          email: 'zach@zachwoods.com',
+          website: 'ZachWoods.com',
+          company: 'Surterre Properties',
+          dre: '02086480'
+        };
+
+        // Apply template-level defaults
+        if (currentTemplateDefaults.jobTitle && !u.jobTitle) u.jobTitle = currentTemplateDefaults.jobTitle;
+        if (currentTemplateDefaults.company && !u.company) u.company = currentTemplateDefaults.company;
+
+        let content = el.text
+          .replace(/\{\{firstName\}\}/gi, u.firstName || '')
+          .replace(/\{\{lastName\}\}/gi, u.lastName || '')
+          .replace(/\{\{displayName\}\}/gi, u.displayName || '')
+          .replace(/\{\{jobTitle\}\}/gi, u.jobTitle || '')
+          .replace(/\{\{phone\}\}/gi, u.phone || '')
+          .replace(/\{\{email\}\}/gi, u.email || '')
+          .replace(/\{\{website\}\}/gi, u.website || '')
+          .replace(/\{\{company\}\}/gi, u.company || '')
+          .replace(/\{\{dre\}\}/gi, u.dre || '')
+          .replace(/\{\{zipCode\}\}/gi, u.zipCode || u.dre || '')
+          .replace(/\{\{streetAddress\}\}/gi, u.streetAddress || '')
+          .replace(/\{\{mobilePhone\}\}/gi, u.mobilePhone || u.phone || '')
+          .replace(/\{\{customAttribute1\}\}/gi, u.website || '')
+          .replace(/\n/g, '<br>');
+
+        if (el.type === 'divider') {
+          elementsHtml += `<div class="drag-element ${isSelected ? 'selected' : ''}" data-id="${el.id}" style="${style} width: ${el.width || 200}px; height: ${el.height || 2}px; background: ${el.color}; padding: 0;"></div>`;
+        } else if (el.type === 'qrcode') {
+          // Generate vCard QR code
+          const vcard = `BEGIN:VCARD
+VERSION:3.0
+N:${u.lastName};${u.firstName}
+FN:${u.displayName}
+TITLE:${u.jobTitle}
+TEL:${u.phone}
+EMAIL:${u.email}
+URL:${u.website}
+ORG:${u.company}
+END:VCARD`;
+          const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${encodeURIComponent(vcard)}`;
+          elementsHtml += `<div class="drag-element ${isSelected ? 'selected' : ''}" data-id="${el.id}" style="${style}"><img src="${qrUrl}" alt="QR Code" style="width:80px;height:80px;"></div>`;
+        } else if (el.type === 'image') {
+          elementsHtml += `<div class="drag-element ${isSelected ? 'selected' : ''}" data-id="${el.id}" style="${style}"><img src="${el.imageUrl || 'https://via.placeholder.com/150x50?text=Logo'}" alt="" style="max-width: 150px;"></div>`;
+        } else {
+          elementsHtml += `<div class="drag-element ${isSelected ? 'selected' : ''}" data-id="${el.id}" style="${style}">${content}</div>`;
+        }
+      }
+
+      canvas.innerHTML = `<div class="preview-canvas-drag" id="dragCanvas" style="background: ${bgColor}; width: 100%; height: 100%; min-height: 450px; position: relative;">${elementsHtml}</div>`;
+
+      // Attach drag event listeners
+      initDragListeners();
+    }
+
+    function initDragListeners() {
+      const dragCanvas = document.getElementById('dragCanvas');
+      if (!dragCanvas) return;
+
+      // Mouse events on draggable elements
+      dragCanvas.querySelectorAll('.drag-element').forEach(el => {
+        el.addEventListener('mousedown', handleDragStart);
+      });
+
+      // Global mouse events for dragging
+      document.addEventListener('mousemove', handleDragMove);
+      document.addEventListener('mouseup', handleDragEnd);
+    }
+
+    function handleDragStart(e) {
+      e.preventDefault();
+      const target = e.currentTarget;
+      const id = parseInt(target.dataset.id);
+
+      // Select this element
+      selectedElementId = id;
+      renderElementList();
+      renderPropsPanel();
+
+      // Start drag
+      isDragging = true;
+      dragElement = designElements.find(el => el.id === id);
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragElStartX = dragElement.x || 0;
+      dragElStartY = dragElement.y || 0;
+
+      target.classList.add('dragging');
+    }
+
+    function handleDragMove(e) {
+      if (!isDragging || !dragElement) return;
+
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+
+      // Get actual canvas bounds from DOM
+      const dragCanvas = document.getElementById('dragCanvas');
+      const canvasWidth = dragCanvas ? dragCanvas.offsetWidth : 600;
+      const canvasHeight = dragCanvas ? dragCanvas.offsetHeight : 340;
+
+      // Get the actual element being dragged to measure its size
+      const el = document.querySelector(`.drag-element[data-id="${dragElement.id}"]`);
+      const elWidth = el ? el.offsetWidth : 150;
+      const elHeight = el ? el.offsetHeight : 30;
+
+      // Update element position (constrained to canvas, accounting for element size)
+      dragElement.x = Math.max(0, Math.min(canvasWidth - elWidth, dragElStartX + dx));
+      dragElement.y = Math.max(0, Math.min(canvasHeight - elHeight, dragElStartY + dy));
+
+      // Update visual position
+      if (el) {
+        el.style.left = dragElement.x + 'px';
+        el.style.top = dragElement.y + 'px';
+      }
+
+      // Update props panel X/Y fields if visible
+      const xInput = document.getElementById('propX');
+      const yInput = document.getElementById('propY');
+      if (xInput) xInput.value = Math.round(dragElement.x);
+      if (yInput) yInput.value = Math.round(dragElement.y);
+    }
+
+    function handleDragEnd(e) {
+      if (!isDragging) return;
+
+      isDragging = false;
+
+      // Remove dragging class
+      document.querySelectorAll('.drag-element.dragging').forEach(el => {
+        el.classList.remove('dragging');
+      });
+
+      // Re-render to update selection state
+      renderDesignPreview();
+      dragElement = null;
+    }
+
+    function syncDesignToHtml() {
+      const html = buildDesignHtml();
+      document.getElementById('templateHtml').value = html;
+      updateHtmlPreview();
+      // Switch to HTML tab
+      const htmlTab = document.querySelector('a[href="#htmlTab"]');
+      if (htmlTab) bootstrap.Tab.getOrCreateInstance(htmlTab).show();
+    }
+
+    function updateHtmlPreview() {
+      let html = document.getElementById("templateHtml").value;
+      if (!html) { document.getElementById("templatePreview").innerHTML = '<p class="text-muted">Enter HTML...</p>'; return; }
+      html = html
+        .replace(/\{\{displayName\}\}/gi, "Zach Woods")
+        .replace(/\{\{jobTitle\}\}/gi, "Real Estate Advisor")
+        .replace(/\{\{phone\}\}/gi, "714.727.8170")
+        .replace(/\{\{email\}\}/gi, "zach@zachwoods.com")
+        .replace(/\{\{website\}\}/gi, "ZachWoods.com")
+        .replace(/\{\{company\}\}/gi, "Surterre Properties")
+        .replace(/\{\{dre\}\}/gi, "02086480")
+        .replace(/%%DisplayName%%/gi, "Zach Woods")
+        .replace(/%%Title%%/gi, "Real Estate Advisor")
+        .replace(/%%Phone%%/gi, "714.727.8170")
+        .replace(/%%Email%%/gi, "zach@zachwoods.com")
+        .replace(/%%Department%%/gi, "Sales");
+      document.getElementById("templatePreview").innerHTML = html;
+    }
+
+    // Keep old function name for compatibility
+    function updatePreview() { updateHtmlPreview(); }
+
+    function showEmailPreview() {
+      // Get current user data
+      const u = previewUserData || {
+        firstName: 'Zach',
+        lastName: 'Woods',
+        displayName: 'Zach Woods',
+        jobTitle: 'Real Estate Advisor',
+        phone: '714.727.8170',
+        email: 'zach@zachwoods.com',
+        website: 'ZachWoods.com',
+        company: 'Surterre Properties',
+        dre: '02086480'
+      };
+
+      // Apply template-level defaults from design settings
+      const tplDefaults = currentTemplateDefaults;
+      if (tplDefaults.jobTitle && !u.jobTitle) u.jobTitle = tplDefaults.jobTitle;
+      if (tplDefaults.company && !u.company) u.company = tplDefaults.company;
+
+      // Update email header
+      document.getElementById('emailFromName').textContent = u.displayName;
+      document.getElementById('emailFromAddress').textContent = `<${u.email}>`;
+      document.getElementById('emailAvatarPreview').textContent = (u.firstName || 'Z').charAt(0).toUpperCase();
+
+      // Calculate signature height based on elements
+      let maxY = 0;
+      for (const el of designElements) {
+        const elBottom = (el.y || 0) + (el.fontSize || 20) + 20;
+        if (elBottom > maxY) maxY = elBottom;
+      }
+
+      // Build signature HTML with absolute positioning (matching Live Preview)
+      const bgColor = document.getElementById('designBgHex').value || '#ffffff';
+      const sigWidth = parseInt(document.getElementById('designWidth').value) || 350;
+      let sigHtml = `<div style="position: relative; background: ${bgColor}; width: ${sigWidth}px; min-height: ${maxY + 20}px;">`;
+
+      for (const el of designElements) {
+        const style = `
+          position: absolute;
+          left: ${el.x || 0}px;
+          top: ${el.y || 0}px;
+          font-family: ${el.font};
+          font-size: ${el.fontSize}px;
+          color: ${el.color};
+          ${el.bold ? 'font-weight: bold;' : ''}
+          ${el.italic ? 'font-style: italic;' : ''}
+          line-height: 1.4;
+          white-space: nowrap;
+        `;
+
+        let content = el.text
+          .replace(/\{\{firstName\}\}/gi, u.firstName || '')
+          .replace(/\{\{lastName\}\}/gi, u.lastName || '')
+          .replace(/\{\{displayName\}\}/gi, u.displayName || '')
+          .replace(/\{\{jobTitle\}\}/gi, u.jobTitle || '')
+          .replace(/\{\{phone\}\}/gi, u.phone || '')
+          .replace(/\{\{email\}\}/gi, u.email || '')
+          .replace(/\{\{website\}\}/gi, u.website || '')
+          .replace(/\{\{company\}\}/gi, u.company || '')
+          .replace(/\{\{dre\}\}/gi, u.dre || '')
+          .replace(/\{\{zipCode\}\}/gi, u.zipCode || u.dre || '')
+          .replace(/\{\{streetAddress\}\}/gi, u.streetAddress || '')
+          .replace(/\{\{mobilePhone\}\}/gi, u.mobilePhone || u.phone || '')
+          .replace(/\{\{customAttribute1\}\}/gi, u.website || '')
+          .replace(/\n/g, '<br>');
+
+        if (el.type === 'divider') {
+          sigHtml += `<div style="${style} width: ${el.width || 200}px; height: ${el.height || 2}px; background: ${el.color};"></div>`;
+        } else if (el.type === 'qrcode') {
+          const vcard = `BEGIN:VCARD\nVERSION:3.0\nN:${u.lastName};${u.firstName}\nFN:${u.displayName}\nTITLE:${u.jobTitle}\nTEL:${u.phone}\nEMAIL:${u.email}\nURL:${u.website}\nORG:${u.company}\nEND:VCARD`;
+          const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=80x80&data=${encodeURIComponent(vcard)}`;
+          sigHtml += `<div style="${style}"><img src="${qrUrl}" alt="QR Code" style="width:80px;height:80px;"></div>`;
+        } else if (el.type === 'image') {
+          sigHtml += `<div style="${style}"><img src="${el.imageUrl || ''}" alt="" style="max-width: 150px;"></div>`;
+        } else {
+          sigHtml += `<div style="${style}">${content}</div>`;
+        }
+      }
+
+      sigHtml += '</div>';
+
+      document.getElementById('emailSignaturePreview').innerHTML = sigHtml;
+      new bootstrap.Modal(document.getElementById('emailPreviewModal')).show();
+    }
+
+    async function downloadDesignPng() {
+      alert('PNG export will be available when connected to the render service. For now, use screenshot or print to PDF.');
+    }
+
+    async function previewWithUser() {
+      const email = document.getElementById('previewUserEmail').value.trim();
+      const statusEl = document.getElementById('previewUserStatus');
+
+      if (!email) {
+        statusEl.innerHTML = '<span class="text-danger">Enter an email address</span>';
+        return;
+      }
+
+      statusEl.innerHTML = '<span class="text-muted"><i class="bi bi-hourglass-split"></i> Loading user data...</span>';
+
+      try {
+        const res = await fetch(`/api/users/lookup?email=${encodeURIComponent(email)}`);
+        const data = await res.json();
+
+        if (!data.success || !data.user) {
+          statusEl.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle"></i> User not found</span>`;
+          return;
+        }
+
+        const user = data.user;
+        // Split displayName into first/last name
+        const nameParts = (user.displayName || '').split(' ');
+        const firstName = nameParts[0] || '';
+        const lastName = nameParts.slice(1).join(' ') || '';
+
+        previewUserData = {
+          firstName: firstName,
+          lastName: lastName,
+          displayName: user.displayName || '',
+          jobTitle: user.jobTitle || '',
+          phone: user.businessPhones?.[0] || user.mobilePhone || user.phone || '',
+          mobilePhone: user.mobilePhone || user.phone || '',
+          email: user.mail || user.email || email,
+          website: user.onPremisesExtensionAttributes?.extensionAttribute1 || user.website || '',
+          company: user.companyName || 'Surterre Properties',
+          dre: user.dre || '',
+          zipCode: user.postalCode || user.zipCode || '',
+          streetAddress: (user.streetAddress || '').replace(/\s*\u2022\s*/g, ' | ')
+        };
+
+        statusEl.innerHTML = `<span class="text-success"><i class="bi bi-check-circle"></i> ${user.displayName}</span>`;
+        renderDesignPreview();
+      } catch (e) {
+        statusEl.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle"></i> Error: ${e.message}</span>`;
+      }
+    }
+
+    async function saveTemplate() {
+      const id = document.getElementById("templateId").value;
+      const htmlFromDesigner = buildDesignHtml();
+      const htmlFromTextarea = document.getElementById("templateHtml").value;
+
+      // Use designer HTML if available, otherwise use textarea
+      const finalHtml = designElements.length > 0 ? htmlFromDesigner : htmlFromTextarea;
+
+      const data = {
+        name: document.getElementById("templateName").value,
+        html_template: finalHtml,
+        status: "active",
+        design_settings: JSON.stringify({
+          elements: designElements,
+          width: parseInt(document.getElementById('designWidth').value),
+          background: document.getElementById('designBgHex').value,
+          includeQR: document.getElementById('designIncludeQR').checked,
+          hybridMode: document.getElementById('designHybridMode').checked,
+          defaults: currentTemplateDefaults
+        })
+      };
+
+      try {
+        const res = await fetch(id ? `/api/templates/${id}` : "/api/templates", {
+          method: id ? "PUT" : "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify(data)
+        });
+        if (res.ok) {
+          bootstrap.Modal.getInstance(document.getElementById("templateModal")).hide();
+          loadTemplates();
+        }
+        else alert("Error saving template");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    async function deleteTemplate(id) {
+      if (!confirm("Delete this template?")) return;
+      try {
+        const res = await fetch(`/api/templates/${id}`, { method: "DELETE" });
+        if (res.ok) loadTemplates();
+        else alert("Error deleting template");
+      } catch(e) { alert("Error: " + e.message); }
+    }
+
+    
+    // Auto-refresh logs every 5 seconds when on logs page
+    let logsAutoRefresh = null;
+    
+    function startLogsAutoRefresh() { document.getElementById('liveIndicator').style.display = 'inline';
+      if (logsAutoRefresh) clearInterval(logsAutoRefresh);
+      logsAutoRefresh = setInterval(() => {
+        if (document.getElementById('page-logs').classList.contains('active')) {
+          loadLogs();
+        }
+      }, 5000);
+    }
+    
+    function stopLogsAutoRefresh() { document.getElementById('liveIndicator').style.display = 'none';
+      if (logsAutoRefresh) {
+        clearInterval(logsAutoRefresh);
+        logsAutoRefresh = null;
+      }
+    }
+
+    let logDebounceTimer;
+    function debounceLoadLogs() {
+      clearTimeout(logDebounceTimer);
+      logDebounceTimer = setTimeout(loadLogs, 300);
+    }
+
+    async function loadLogStats() {
+      try {
+        const res = await fetch('/api/logs/stats');
+        const stats = await res.json();
+        document.getElementById('logStatTotal').textContent = stats.total || 0;
+        document.getElementById('logStatSigned').textContent = stats.signed || 0;
+        document.getElementById('logStatSkipped').textContent = stats.skipped || 0;
+        document.getElementById('logStatErrors').textContent = stats.errors || 0;
+      } catch(e) { console.error('Failed to load log stats', e); }
+    }
+
+    async function loadLogs(page = 1) {
+      try {
+        const status = document.getElementById('logFilterStatus')?.value || '';
+        const action = document.getElementById('logFilterAction')?.value || '';
+        const sender = document.getElementById('logFilterSender')?.value || '';
+
+        let url = "/api/logs?limit=50&page=" + page;
+        if (status) url += "&status=" + status;
+        if (sender) url += "&sender=" + encodeURIComponent(sender);
+
+        const res = await fetch(url);
+        const data = await res.json();
+        const logs = data.data || [];
+
+        document.getElementById('logShowingCount').textContent = logs.length;
+        document.getElementById('logTotalCount').textContent = data.pagination?.total || 0;
+        loadLogStats();
+
+        const c = document.getElementById("logsContainer");
+        if (!logs.length) {
+          c.innerHTML = '<div class="p-4 text-center text-muted">No logs found</div>';
+          return;
+        }
+
+        let filtered = logs;
+        if (action) filtered = logs.filter(l => l.action === action);
+
+        c.innerHTML = filtered.map(l => {
+          let badge = '', badgeClass = '';
+          switch(l.action) {
+            case 'signature_added': badge = 'SIGNED'; badgeClass = 'bg-success'; break;
+            case 'error': badge = 'ERROR'; badgeClass = 'bg-danger'; break;
+            case 'skipped': badge = 'SKIP'; badgeClass = 'bg-warning text-dark'; break;
+            default: badge = 'PASS'; badgeClass = 'bg-secondary';
+          }
+          return `<div class="log-entry d-flex align-items-start gap-2">
+            <span class="text-muted" style="min-width:130px;font-size:0.8rem;">${new Date(l.timestamp).toLocaleString()}</span>
+            <span class="badge ${badgeClass}" style="min-width:60px;">${badge}</span>
+            <div class="flex-grow-1">
+              <strong>${l.sender_email || 'Unknown'}</strong> <i class="bi bi-arrow-right"></i> ${l.recipient_email || 'Unknown'}
+              <span class="text-muted">| ${(l.subject || '(no subject)').substring(0,50)}</span>
+              ${l.message ? `<br><small class="text-muted">${l.message}</small>` : ''}
+            </div>
+          </div>`;
+        }).join("");
+
+        const totalPages = data.pagination?.pages || 1;
+        const currentPage = data.pagination?.page || 1;
+        let pHtml = '';
+        for (let i = 1; i <= Math.min(totalPages, 10); i++) {
+          pHtml += `<li class="page-item ${i === currentPage ? 'active' : ''}"><a class="page-link" href="#" onclick="loadLogs(${i}); return false;">${i}</a></li>`;
+        }
+        document.getElementById('logPagination').innerHTML = pHtml;
+      } catch(e) {
+        document.getElementById("logsContainer").innerHTML = '<div class="p-4 text-center text-danger">Error: ' + e.message + '</div>';
+      }
+    }
+
+    function exportLogs() {
+      window.location.href = "/api/logs/export?format=csv";
+    }
+
+    loadCurrentUser();
+    loadDashboard();
+  </script>
+</body>
+</html>

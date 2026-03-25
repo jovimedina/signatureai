@@ -1,0 +1,396 @@
+/*******************************************************************************
+*                                                                              *
+*   !!! WARNING - DO NOT MODIFY WITHOUT AUTHORIZATION !!!                      *
+*                                                                              *
+*   I SHOULD NOT CHANGE ANY CODE WITHOUT ASKING JOVI ABOUT IT                  *
+*                                                                              *
+*   Contact: Jovi Medina (@jovimedina)                                         *
+*   Any changes must be approved BEFORE implementation.                        *
+*                                                                              *
+*******************************************************************************/
+
+const express = require("express");
+const router = express.Router();
+const { pool } = require("../db");
+const msal = require("@azure/msal-node");
+const sharp = require("sharp");
+const designRenderer = require("../services/design-renderer");
+
+// --- Configuration ---
+const ALLOWED_DOMAINS = ["surterreproperties.com", "bluewaterescrow.com", "sandstonefin.com", "surterrepropertymanagement.com"];
+const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const MAX_CACHE_SIZE = 500;
+const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
+const RATE_LIMIT_MAX = 10;
+const MAX_CONCURRENT_RENDERS = 3;
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const API_KEY = process.env.ADDIN_API_KEY || null;
+
+// --- In-memory caches ---
+const signatureCache = new Map();
+const rateLimits = new Map();
+let activeRenders = 0;
+
+// Periodic cleanup every 10 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of signatureCache) {
+    if (now - entry.timestamp > CACHE_TTL_MS) signatureCache.delete(key);
+  }
+  for (const [key, entry] of rateLimits) {
+    if (now - entry.windowStart > RATE_LIMIT_WINDOW) rateLimits.delete(key);
+  }
+}, 10 * 60 * 1000);
+
+function isRateLimited(email) {
+  const now = Date.now();
+  const entry = rateLimits.get(email);
+  if (!entry || now - entry.windowStart > RATE_LIMIT_WINDOW) {
+    rateLimits.set(email, { windowStart: now, count: 1 });
+    return false;
+  }
+  entry.count++;
+  return entry.count > RATE_LIMIT_MAX;
+}
+
+function evictCacheIfNeeded() {
+  if (signatureCache.size <= MAX_CACHE_SIZE) return;
+  const entries = [...signatureCache.entries()].sort((a, b) => a[1].timestamp - b[1].timestamp);
+  const toRemove = entries.slice(0, entries.length - MAX_CACHE_SIZE);
+  for (const [key] of toRemove) signatureCache.delete(key);
+}
+
+function sanitizeForOData(value) {
+  return value.replace(/'/g, "''");
+}
+
+// --- MSAL / Graph ---
+let msalClient = null;
+function getMsalClient() {
+  if (!msalClient) {
+    msalClient = new msal.ConfidentialClientApplication({
+      auth: {
+        clientId: process.env.AZURE_CLIENT_ID,
+        authority: `https://login.microsoftonline.com/${process.env.AZURE_TENANT_ID}`,
+        clientSecret: process.env.AZURE_CLIENT_SECRET,
+      },
+    });
+  }
+  return msalClient;
+}
+
+async function getGraphToken() {
+  const client = getMsalClient();
+  const result = await client.acquireTokenByClientCredential({
+    scopes: ["https://graph.microsoft.com/.default"],
+  });
+  return result.accessToken;
+}
+
+async function fetchUserFromAAD(email) {
+  const token = await getGraphToken();
+  const safeEmail = sanitizeForOData(email);
+  const res = await fetch(
+    `https://graph.microsoft.com/v1.0/users?$filter=mail eq '${safeEmail}' or userPrincipalName eq '${safeEmail}'&$select=displayName,mail,jobTitle,department,mobilePhone,businessPhones,companyName,streetAddress,postalCode,onPremisesExtensionAttributes`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const data = await res.json();
+  if (!data.value || data.value.length === 0) return null;
+  return data.value[0];
+}
+
+async function isUserInGroup(email, groupName, token) {
+  try {
+    const userRes = await fetch(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(email)}/memberOf?$select=displayName&$top=200`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const userData = await userRes.json();
+    if (!userData.value) return false;
+    return userData.value.some(
+      (g) => (g.displayName || "").toLowerCase() === groupName.toLowerCase()
+    );
+  } catch (e) {
+    console.error(`memberOf check error for ${email}:`, e.message);
+    return false;
+  }
+}
+
+async function findTemplateForUser(email) {
+  const standaloneResult = await pool.query(
+    `SELECT u.email, t.id as template_id, t.name as template_name, t.design_settings, t.use_hybrid
+     FROM users u JOIN templates t ON u.assigned_template = t.id
+     WHERE LOWER(u.email) = LOWER($1) AND t.status = 'active'`,
+    [email]
+  );
+  if (standaloneResult.rows.length > 0) return standaloneResult.rows[0];
+
+  const token = await getGraphToken();
+  const rulesResult = await pool.query(
+    `SELECT r.conditions, r.actions, t.id as template_id, t.name as template_name, t.design_settings, t.use_hybrid
+     FROM rules r JOIN templates t ON (r.actions->>'template_id')::uuid = t.id
+     WHERE r.enabled = true AND t.status = 'active'
+     ORDER BY r.priority ASC`
+  );
+
+  for (const rule of rulesResult.rows) {
+    const groupName = rule.conditions?.group;
+    if (!groupName) continue;
+    if (await isUserInGroup(email, groupName, token)) return rule;
+  }
+
+  return null;
+}
+
+/**
+ * Slice a full signature PNG into horizontal strips based on clickable regions.
+ * Returns table HTML where clickable strips are wrapped in <a> tags.
+ * This works in Outlook compose because it's just <a><img></a> — no CSS positioning,
+ * no image maps, no usemap attributes needed.
+ */
+async function generateSlicedHtml(imageBuffer, imageWidth, imageHeight, clickableRegions, background) {
+  background = background || '#ffffff';
+
+  // Get actual pixel dimensions from the PNG buffer (Puppeteer renders at 2x deviceScaleFactor)
+  var metadata = await sharp(imageBuffer).metadata();
+  var actualWidth = metadata.width;   // e.g. 1000 (2x)
+  var actualHeight = metadata.height; // e.g. 900 (2x)
+  var scaleX = actualWidth / imageWidth;   // e.g. 2
+  var scaleY = actualHeight / imageHeight; // e.g. 2
+
+  // If no clickable regions, just return a single image
+  if (!clickableRegions || clickableRegions.length === 0) {
+    const b64 = imageBuffer.toString('base64');
+    return '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="' + imageWidth + '" style="border-collapse:collapse;">' +
+      '<tr><td style="padding:0;margin:0;line-height:0;font-size:0;">' +
+      '<img src="data:image/png;base64,' + b64 + '" width="' + imageWidth + '" height="' + imageHeight + '" style="display:block;border:0;" alt="Email Signature">' +
+      '</td></tr></table>';
+  }
+
+  // Sort regions by Y position
+  var regions = clickableRegions.slice().sort(function(a, b) { return a.y1 - b.y1; });
+
+  // Build list of horizontal slices (in CSS coordinates)
+  var slices = [];
+  var currentY = 0;
+
+  for (var i = 0; i < regions.length; i++) {
+    var r = regions[i];
+    var ry1 = Math.max(0, Math.min(r.y1, imageHeight));
+    var ry2 = Math.max(0, Math.min(r.y2, imageHeight));
+    if (ry2 <= ry1) continue;
+
+    if (currentY < ry1) {
+      slices.push({ y: currentY, height: ry1 - currentY, href: null });
+    }
+
+    if (slices.length > 0 && slices[slices.length - 1].href && currentY > ry1) {
+      continue;
+    }
+
+    slices.push({ y: ry1, height: ry2 - ry1, href: r.href });
+    currentY = ry2;
+  }
+
+  if (currentY < imageHeight) {
+    slices.push({ y: currentY, height: imageHeight - currentY, href: null });
+  }
+
+  // Crop each slice using ACTUAL pixel coordinates (scaled by deviceScaleFactor)
+  var rows = '';
+  for (var j = 0; j < slices.length; j++) {
+    var s = slices[j];
+    if (s.height <= 0) continue;
+
+    // Scale CSS coords to actual pixel coords for sharp
+    var cropTop = Math.round(s.y * scaleY);
+    var cropHeight = Math.round(s.height * scaleY);
+    // Clamp to actual image bounds
+    if (cropTop + cropHeight > actualHeight) cropHeight = actualHeight - cropTop;
+    if (cropHeight <= 0) continue;
+
+    var stripBuffer;
+    try {
+      stripBuffer = await sharp(imageBuffer)
+        .extract({ left: 0, top: cropTop, width: actualWidth, height: cropHeight })
+        .png()
+        .toBuffer();
+    } catch (e) {
+      console.error('Sharp crop error at y=' + cropTop + ' h=' + cropHeight + ':', e.message);
+      continue;
+    }
+
+    var stripB64 = stripBuffer.toString('base64');
+    // Use CSS dimensions in HTML (browser scales the 2x image down for retina quality)
+    var imgTag = '<img src="data:image/png;base64,' + stripB64 + '" width="' + imageWidth + '" height="' + s.height + '" ' +
+      'style="display:block;border:0;outline:none;text-decoration:none;width:' + imageWidth + 'px;height:' + s.height + 'px;" alt="">';
+
+    if (s.href) {
+      rows += '<tr><td style="padding:0;margin:0;line-height:0;font-size:0;">' +
+        '<a href="' + s.href + '" target="_blank" style="display:block;line-height:0;font-size:0;text-decoration:none;">' +
+        imgTag + '</a></td></tr>';
+    } else {
+      rows += '<tr><td style="padding:0;margin:0;line-height:0;font-size:0;">' + imgTag + '</td></tr>';
+    }
+  }
+
+  return '<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="' + imageWidth + '" ' +
+    'style="border-collapse:collapse;background-color:' + background + ';max-width:' + imageWidth + 'px;">' +
+    rows + '</table>';
+}
+
+function checkApiKey(req, res, next) {
+  if (!API_KEY) return next();
+  const provided = req.headers["x-signatureai-key"] || req.query.key;
+  if (provided === API_KEY) return next();
+  return res.status(401).json({ error: "Unauthorized" });
+}
+
+/**
+ * GET /api/addin/signature/:email
+ * Returns rendered signature HTML for the Outlook add-in.
+ * Uses image slicing for clickable regions (works in Outlook compose).
+ */
+router.get("/signature/:email", checkApiKey, async (req, res) => {
+  try {
+    const email = req.params.email.toLowerCase().trim();
+
+    if (!email || !EMAIL_REGEX.test(email) || email.length > 254) {
+      return res.status(400).json({ error: "Invalid email format" });
+    }
+
+    const domain = email.split("@")[1];
+    if (!ALLOWED_DOMAINS.includes(domain)) {
+      return res.status(403).json({ error: "Domain not allowed" });
+    }
+
+    if (isRateLimited(email)) {
+      return res.status(429).json({ error: "Too many requests, try again in a minute" });
+    }
+
+    const cached = signatureCache.get(email);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return res.json(cached.data);
+    }
+
+    if (activeRenders >= MAX_CONCURRENT_RENDERS) {
+      return res.status(503).json({ error: "Server busy, try again shortly" });
+    }
+
+    const template = await findTemplateForUser(email);
+    if (!template) {
+      return res.status(404).json({ error: "No template assigned", email });
+    }
+
+    const adUser = await fetchUserFromAAD(email);
+    if (!adUser) {
+      return res.status(404).json({ error: "User not found in directory", email });
+    }
+
+    const ext = adUser.onPremisesExtensionAttributes || {};
+    const userData = {
+      firstName: (adUser.displayName || "").split(" ")[0],
+      lastName: (adUser.displayName || "").split(" ").slice(1).join(" "),
+      displayName: adUser.displayName || "",
+      jobTitle: adUser.jobTitle || "",
+      company: adUser.companyName || "",
+      department: adUser.department || "",
+      phone: (adUser.businessPhones && adUser.businessPhones[0]) || "",
+      mobilePhone: adUser.mobilePhone || "",
+      email: adUser.mail || email,
+      website: ext.extensionAttribute1 || "",
+      streetAddress: (adUser.streetAddress || "").replace(/•/g, "|"),
+      zipCode: adUser.postalCode || "",
+      customAttribute1: ext.extensionAttribute1 || "",
+    };
+
+    const designSettings = template.design_settings || {};
+    const defaults = designSettings.defaults || {};
+    if (defaults.jobTitle && !userData.jobTitle) userData.jobTitle = defaults.jobTitle;
+    if (defaults.company && !userData.company) userData.company = defaults.company;
+
+    if (!designSettings.elements || designSettings.elements.length === 0) {
+      return res.status(404).json({ error: "Template has no design elements" });
+    }
+
+    activeRenders++;
+    let renderResult;
+    try {
+      renderResult = await designRenderer.renderDesignToImage(designSettings, userData);
+    } finally {
+      activeRenders--;
+    }
+
+    let responseData;
+
+    if (template.use_hybrid) {
+      // Get clickable regions from the hybrid generator
+      const contentId = "sig-" + Date.now().toString(36);
+      const hybridResult = designRenderer.generateHybridHtml(
+        designSettings, userData, renderResult.width, renderResult.height, contentId
+      );
+
+      // Use image slicing for the add-in (works in Outlook compose)
+      const slicedHtml = await generateSlicedHtml(
+        renderResult.buffer,
+        renderResult.width,
+        renderResult.height,
+        hybridResult.clickableRegions || [],
+        hybridResult.background || renderResult.background
+      );
+
+      const markedHtml = "<!-- SignatureAI-Applied -->\n" + slicedHtml;
+
+      responseData = {
+        success: true,
+        email: email,
+        templateName: template.template_name,
+        mode: "hybrid-sliced",
+        signatureHtml: markedHtml,
+        marker: "<!-- SignatureAI-Applied -->",
+        sliceCount: (slicedHtml.match(/<tr>/g) || []).length,
+      };
+    } else {
+      const imgB64 = renderResult.buffer.toString("base64");
+      const sigHtml = '<!-- SignatureAI-Applied --><div style="margin-top:20px;"><img src="data:image/png;base64,' + imgB64 + '" width="' + renderResult.width + '" height="' + renderResult.height + '" style="border:0;" alt="Email Signature" /></div>';
+
+      responseData = {
+        success: true,
+        email: email,
+        templateName: template.template_name,
+        mode: "image",
+        signatureHtml: sigHtml,
+        marker: "<!-- SignatureAI-Applied -->",
+      };
+    }
+
+    signatureCache.set(email, { data: responseData, timestamp: Date.now() });
+    evictCacheIfNeeded();
+
+    return res.json(responseData);
+  } catch (error) {
+    console.error("Addin signature render error:", error.message);
+    return res.status(500).json({ error: "Failed to render signature" });
+  }
+});
+
+router.post("/cache/clear", checkApiKey, (req, res) => {
+  const { email } = req.body || {};
+  if (email) {
+    signatureCache.delete(email.toLowerCase());
+    return res.json({ cleared: email });
+  }
+  signatureCache.clear();
+  return res.json({ cleared: "all" });
+});
+
+router.get("/health", (req, res) => {
+  res.json({
+    status: "ok",
+    service: "signatureai-addin",
+    cacheSize: signatureCache.size,
+    activeRenders,
+  });
+});
+
+module.exports = router;
